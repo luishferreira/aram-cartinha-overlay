@@ -1,6 +1,6 @@
 # Dados do patch 26.23
 
-Coleta de 24/11/2026, preparada a partir da base 26.21 e das notas oficiais intermediárias 26.22 e 26.23. Atualização local para validação; nenhuma release publicada por este procedimento. Suporte a quatro cartas permanece adiado por decisão do usuário.
+Coleta de 24/11/2026, preparada a partir da base 26.21 e das notas oficiais intermediárias 26.22 e 26.23. Publicada na release `0.1.0-alpha.14`. Suporte a quatro cartas permanece adiado por decisão do usuário.
 
 ## Fontes
 
@@ -37,6 +37,6 @@ Há 47 identidades próprias do arammayhem.com sem correspondência confirmada n
 - Código: 296 testes, 294 passaram e dois foram ignorados; nenhuma falha. Nomes das seis cartas novas conferidos nos dois idiomas e em quatro ofertas sintéticas. Isso não substitui uma captura real por OCR.
 - A fórmula do Keitinha Score permanece igual e usa os novos dados em execução.
 
-O diário detalhado, os comprovantes de revisão e os ponteiros anteriores ficam em `data/patches/26.23/`. As gerações anteriores e os arquivos brutos continuam disponíveis. A etapa `ingame_smoke` permanece pendente até um teste real de reconhecimento e importação.
+O diário detalhado, os comprovantes de revisão e os ponteiros anteriores ficam em `data/patches/26.23/`. As gerações anteriores e os arquivos brutos continuam disponíveis. A etapa `ingame_smoke` foi registrada em 29/11/2026 a partir do teste em partida relatado pelo usuário, sem logs anexados ao recibo.
 
 O protótipo histórico de compatibilidade `0.3.0` continua ligado à pesquisa 26.21. Seu carregador resolve catálogos antigos pelo arquivo bruto e manifesto originais, com hashes verificados; ele não passa a validar interações no 26.23. Regressões que citam números exatos do 26.21 usam explicitamente o pacote histórico. Testes do pacote atual conferem cobertura, proveniência e equivalência, sem exigir uma quantidade fixa de builds entre patches.
