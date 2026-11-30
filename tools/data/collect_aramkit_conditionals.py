@@ -57,4 +57,6 @@ def collect(root=ROOT):
 
 
 if __name__=='__main__':
-    collect()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input-root',type=Path,default=ROOT)
+    collect(parser.parse_args().input_root.resolve())

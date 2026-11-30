@@ -73,7 +73,8 @@ class ChampionTests(unittest.TestCase):
             spells=data.spells(c['id'])
             rates=[r.get('pick_rate') or 0 for r in spells]
             self.assertEqual(rates,sorted(rates,reverse=True))
-        self.assertEqual(data.metrics(103,'aramkit')['win_rate'],.5224)
+        native=json.loads((ROOT/'research/aramkit-data/champion-details/103.json').read_text('utf8'))
+        self.assertEqual(data.metrics(103,'aramkit')['win_rate'],native['champion']['stats']['winRate'])
         self.assertEqual(data.spells(103)[0]['ids'],[4,32])
         self.assertNotEqual(data.metrics(103,'aramkit'),data.metrics(103,'arammayhem'))
 

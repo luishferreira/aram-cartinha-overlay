@@ -188,7 +188,10 @@ def import_aramkit_items(batch,data,cid,artifact,patch,conditional=False):
                 batch.observe(entity_id('item',row['id']),artifact,context,stats(row),patch)
                 for aug in row.get('augmentSpecific',[]):
                     batch.observe(entity_id('item',row['id']),artifact,
-                        {**context,'scope':'champion_augment_item','augment_id':entity_id('augment',aug['id'])},
+                        {**context,'scope':'champion_augment_item','augment_id':entity_id('augment',aug['id']),
+                         'slot':str(aug['slot']) if 'slot' in aug else 'all',
+                         'reference_parent_slot':slot,
+                         'aggregation':'item_slot' if 'slot' in aug else 'item_all_slots'},
                         stats(aug),patch)
 
 
@@ -246,11 +249,16 @@ def import_arammayhem(root, identity):
         a=batch.artifact(path,representation='derived_research_extract')
         for row in read(path):
             if row['source']!='arammayhem':continue
-            batch.observe(entity_id('augment',row['augment_id']),a,
+            origin=row.get('origin')
+            evidence=(batch.artifact(root/origin['file'],row.get('url'),origin.get('collected_at'),
+                      expected_sha256=origin['sha256'],representation='champion_page') if origin else a)
+            batch.observe(entity_id('augment',row['augment_id']),evidence,
                 {'scope':'champion','champion_id':entity_id('champion',row['champion_id']),'ranking_scope':'rarity'},
                 {'tier':metric(row['tier_raw'],'source_label','champion_rarity_tier'),
                  'rank':metric(row['rank'],'ordinal','champion_rarity_ranking'),
-                 'pick_rate':metric(row.get('pick_rate'),'proportion','published_appearance_rate')},flags=['truncated_top6_per_rarity','patch_unknown','prior_research_extract'])
+                 'pick_rate':metric(row.get('pick_rate'),'proportion','published_appearance_rate')},
+                patch=row.get('patch'),stats_date=row.get('stats_date'),
+                flags=['truncated_top6_per_rarity']+([] if origin else ['patch_unknown','prior_research_extract']))
     return batch
 
 

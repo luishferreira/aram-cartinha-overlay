@@ -131,8 +131,11 @@ def verify_run(output, run):
     return {'run':run,'output_hashes':len(manifest['outputs']),'raw_artifacts':len(manifest['artifacts']),'verified':True}
 
 
-def build(root=ROOT, output=None):
+def build(root=ROOT, output=None, baseline_output=None):
     root=Path(root);output=Path(output) if output else root/'data/pipeline'
+    baseline_output=Path(baseline_output) if baseline_output else None
+    if baseline_output is not None and baseline_output.resolve()==output.resolve():
+        raise ValueError('Use a separate candidate output when providing a baseline')
     output.mkdir(parents=True,exist_ok=True)
     if (root/'intake.json').exists() and read(root/'intake.json')['status']!='complete':
         raise ValueError('Intake is incomplete. Resume acquisition; last good publication is unchanged.')
@@ -161,8 +164,14 @@ def build(root=ROOT, output=None):
         atomic_json(output/'current.json',{'run':run,'published_at':now(),'schema_version':SCHEMA_VERSION})
         return {**result,'reused':True}
     archive_artifacts(batches,output)
-    current=read(output/'current.json') if (output/'current.json').exists() else None
-    previous_dir=output/'runs'/current['run'] if current else None
+    previous_output=output if (output/'current.json').exists() else baseline_output
+    current=read(previous_output/'current.json') if previous_output is not None else None
+    previous_dir=previous_output/'runs'/current['run'] if current else None
+    if baseline_output is not None and previous_output==baseline_output:
+        baseline_manifest=read(previous_dir/'manifest.json')
+        for name in ('catalog-state.json','source-state.json','note-state.json','review-queue.json'):
+            if file_digest(previous_dir/name)!=baseline_manifest['outputs'][name]:
+                raise ValueError('Baseline review input changed: '+name)
     previous=read(previous_dir/'catalog-state.json') if previous_dir else None
     previous_metadata=read(previous_dir/'source-state.json') if previous_dir else {}
     state=catalog_state(batches);metadata={b.source:b.metadata for b in batches}

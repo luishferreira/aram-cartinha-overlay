@@ -159,6 +159,21 @@ class Publication(unittest.TestCase):
         events=read(self.output/'runs'/latest['run']/'changes.json')
         self.assertEqual(events[0]['kind'],'effect_text_changed')
 
+    def test_isolated_candidate_compares_against_active_baseline_without_activating(self):
+        first=self.publish();pointer=(self.output/'current.json').read_bytes()
+        newer=copy.deepcopy(self.batch)
+        newer.catalog[0]['descriptions']={'en-US':{'tooltip':'Changed in the next patch'}}
+        newer.metadata['patches']=['16.23']
+        candidate=self.root/'candidate'
+        with patch('mayhem_data.pipeline.load_all',return_value=(self.identity,[newer])):
+            result=build(self.root,candidate,baseline_output=self.output)
+        folder=candidate/'runs'/result['run']
+        self.assertEqual(read(folder/'manifest.json')['parent_run'],first['run'])
+        events=read(folder/'changes.json')
+        self.assertIn('effect_text_changed',{event['kind'] for event in events})
+        self.assertNotIn('baseline_created',{event['kind'] for event in events})
+        self.assertEqual((self.output/'current.json').read_bytes(),pointer)
+
     def test_translation_fallback_reports_itself(self):
         result=self.publish();db=sqlite3.connect(self.output/'runs'/result['run']/'mayhem.sqlite3');db.row_factory=sqlite3.Row
         try:

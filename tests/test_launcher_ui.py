@@ -39,10 +39,12 @@ class LauncherWindowTests(unittest.TestCase):
         self.assertTrue(self.app.draft_view.winfo_ismapped())
         self.assertFalse(self.app.browse_view.winfo_ismapped())
         card=self.app.team_strip.cards[0]
-        self.assertIn('52,24%',card['metrics'].cget('text'))
+        expected=f"{self.app.data.metrics(103,'aramkit')['win_rate']*100:.2f}%".replace('.',',')
+        self.assertIn(expected,card['metrics'].cget('text'))
         self.source_before=self.app.service.snapshot()
         self.app.source.set('Mayhem.com');self.app.redraw();self.app.tick()
-        self.assertIn('51,83%',self.app.team_strip.cards[0]['metrics'].cget('text'))
+        expected=f"{self.app.data.metrics(103,'arammayhem')['win_rate']*100:.2f}%".replace('.',',')
+        self.assertIn(expected,self.app.team_strip.cards[0]['metrics'].cget('text'))
         self.assertEqual(self.app.service.snapshot(),self.source_before)
 
     def test_empty_slots_are_retained_and_large_bench_scrolls(self):

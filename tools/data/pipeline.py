@@ -13,6 +13,7 @@ def main():
     subs=parser.add_subparsers(dest='command',required=True)
     build_parser=subs.add_parser('build',help='Import preserved evidence, validate and atomically publish SQLite')
     build_parser.add_argument('--input-root',type=Path,default=ROOT,help='Isolated input workspace, default existing research snapshots')
+    build_parser.add_argument('--baseline-output',type=Path,help='Compare first staged run against this existing pipeline, without changing it')
     subs.add_parser('verify',help='Check all raw/output hashes and SQLite integrity')
     subs.add_parser('status',help='Coverage, translations, unknown/stale dates and counts')
     subs.add_parser('changes',help='Show changes and review queue against previous publication')
@@ -33,7 +34,7 @@ def main():
     fetch.add_argument('--workspace',type=Path,required=True)
     fetch.add_argument('--resume',action='store_true')
     args=parser.parse_args()
-    if args.command=='build':result=build(args.input_root,args.output)
+    if args.command=='build':result=build(args.input_root,args.output,args.baseline_output)
     elif args.command=='fetch':
         from mayhem_data.fetch import fetch_sources
         result=fetch_sources(ROOT,args.workspace,args.sources,args.resume)

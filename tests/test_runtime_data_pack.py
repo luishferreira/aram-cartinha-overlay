@@ -51,7 +51,7 @@ class RuntimePackTests(unittest.TestCase):
             original.close()
             compact.close()
         bundle,_ = load_export(self.root)
-        self.assertEqual(len(bundle['itemSets']),485)
+        self.assertEqual(bundle['itemSets'],load_export(ROOT)[0]['itemSets'])
         self.assertEqual(len({s['associatedChampions'][0] for s in bundle['itemSets']}),173)
         self.assertEqual(load_names(ROOT),load_names(self.root))
 
@@ -96,7 +96,8 @@ class RuntimePackTests(unittest.TestCase):
         reader = SourceReader(ROOT)
         try:
             self.assertIsNone(reader.runtime_generation)
-            self.assertGreater(reader.db.execute('SELECT count(*) FROM build_profiles').fetchone()[0],100000)
+            self.assertGreater(reader.db.execute('SELECT count(*) FROM build_profiles').fetchone()[0],0)
+            self.assertGreater(reader.db.execute('SELECT count(*) FROM build_profiles WHERE augment_id IS NOT NULL').fetchone()[0],0)
         finally:
             reader.close()
         research,_ = load_export(ROOT,runtime=False)

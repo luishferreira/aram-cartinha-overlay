@@ -2,11 +2,12 @@ import unittest
 
 from tools.live.compact_overlay import tiers, combo_summary, comparison_rows,score_text,observation_sections
 from tools.live.source_cards import SourceReader
+from tests.reference_data import historical_reader
 
 
 class CompactPresentationTests(unittest.TestCase):
     def setUp(self):
-        self.reader = SourceReader()
+        self.reader = historical_reader()
 
     def tearDown(self):
         self.reader.close()

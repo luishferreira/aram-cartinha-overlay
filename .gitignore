@@ -51,6 +51,7 @@ node_modules/
 !/data/config/rules.json
 !/data/config/identity-aliases.json
 !/data/config/availability-observations.json
+!/data/config/patch-workflow.json
 
 !/data/item-sets/
 /data/item-sets/*

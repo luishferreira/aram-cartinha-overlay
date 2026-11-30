@@ -13,7 +13,9 @@ import sqlite3
 from tools.items.classification import VERSION, POLICY, Classifier, significant, signature, plain
 
 ROOT = Path(__file__).resolve().parents[2]
-AUDIT = ROOT / 'research/item-sources/2026-11-06'
+LEGACY_AUDIT = ROOT / 'research/item-sources/2026-11-06'
+AUDIT = ROOT / 'research/item-sources/patch-refresh'
+if not AUDIT.exists():AUDIT=LEGACY_AUDIT
 PATH_LABELS = {'ad':'AD', 'ap':'AP', 'bruiser':'Lutador', 'crit':'Crítico', 'hybrid':'Híbrido',
                'lethality':'Letalidade', 'on_hit':'On-hit', 'tank':'Tanque', 'utility':'Utilidade'}
 
@@ -35,7 +37,7 @@ def write(path, value):
     path.write_bytes(encoded(value))
 
 
-def load_training(root=ROOT):
+def load_training(root=ROOT, audit=AUDIT):
     run = read(root / 'data/pipeline/current.json')['run']
     if len(run) != 24 or any(c not in '0123456789abcdef' for c in run):
         raise ValueError('Invalid active run')
@@ -64,14 +66,16 @@ def load_training(root=ROOT):
             target['origins'].append({'source': row['source'], 'artifact': row['artifact']})
         # Editorial item tooltips can fill catalog gaps without per-build rules.
         from research.html_tree import Tree
-        archive = read(AUDIT/'manifest.json')['records']
+        # A patch intake may keep each source in a separate immutable archive.
+        editorial_archive = audit/'lemonnation' if (audit/'lemonnation/manifest.json').exists() else audit
+        archive = read(editorial_archive/'manifest.json')['records']
         missing = {i for i,m in catalog.items() if not m.get('description')}
         for url, origin in archive.items():
             if not missing:
                 break
             if not url.startswith('https://lemonnation.gg/builds/') or '?build=' not in url:
                 continue
-            raw_path = AUDIT/origin['file']
+            raw_path = editorial_archive/origin['file']
             if hashlib.sha256(raw_path.read_bytes()).hexdigest() != origin['sha256']:
                 raise ValueError('Editorial metadata artifact changed')
             tree = Tree(raw_path.read_text('utf8')).root
@@ -98,14 +102,14 @@ def load_training(root=ROOT):
         db.close()
 
 
-def records_from_audit(folder=AUDIT):
+def records_from_audit(folder=AUDIT, root=ROOT):
     records, origins = [], {}
     for source in ['arammayhem', 'opgg', 'lemonnation']:
         file = folder / 'normalized' / (source + '.json')
         complete_opgg = folder.parent/'opgg-items-2026-11-06/normalized/opgg.json'
-        if source == 'opgg' and complete_opgg.exists():
+        if source == 'opgg' and folder == LEGACY_AUDIT and complete_opgg.exists():
             file = complete_opgg
-        origins[str(file.relative_to(ROOT))] = hashlib.sha256(file.read_bytes()).hexdigest()
+        origins[str(file.relative_to(root))] = hashlib.sha256(file.read_bytes()).hexdigest()
         for page in read(file)['records']:
             if source == 'arammayhem':
                 options = page['groups']['core']
@@ -254,8 +258,8 @@ def classify_record(model, source):
 
 
 def publish(root=ROOT, audit=AUDIT):
-    training = load_training(root)
-    inputs, origins = records_from_audit(audit)
+    training = load_training(root, audit)
+    inputs, origins = records_from_audit(audit, root)
     model = Classifier(training['profiles'], training['item_catalog'])
     results = [classify_record(model, source) for source in inputs]
     validation = evaluate(training)

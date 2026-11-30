@@ -92,6 +92,18 @@ def champion_catalog(workspace):
     return [result[k] for k in sorted(result)]
 
 
+def pin_mcp_release(workspace,checkpoint,release,index_sha256):
+    """A resumed response can only belong to the same immutable publisher release."""
+    path=workspace/'mcp-release.json'
+    expected={'release_id':release,'index_sha256':index_sha256}
+    if path.exists():
+        if read(path)!=expected:raise ValueError('MCP resume release changed; use a fresh intake.')
+    elif checkpoint:
+        raise ValueError('Existing MCP responses lack a release pin; review or use a fresh intake.')
+    else:atomic_json(path,expected)
+    return expected
+
+
 def fetch_rankings(workspace,http,source,champions):
     out=workspace/'research/champion-snapshots'
     records=[]
@@ -181,6 +193,7 @@ def fetch_arammayhem(workspace,http):
     # Replace seeded diagnostic MCP responses with the coherent bulk acquisition; raw research originals are untouched.
     folder=workspace/'research/arammayhem-mcp'
     checkpoint=http.checkpoint.setdefault('mcp',{})
+    pin_mcp_release(workspace,checkpoint,index['releaseId'],digest((snapshot/'index.json').read_bytes()))
     if not checkpoint:
         if workspace.resolve() not in folder.resolve().parents:raise ValueError('MCP workspace escaped intake')
         for path in folder.rglob('*.json'):
@@ -190,22 +203,31 @@ def fetch_arammayhem(workspace,http):
     discovery=decode(session.post('https://arammayhem.com/mcp',json={'jsonrpc':'2.0','id':2,
         'method':'tools/list','params':{}},timeout=45))
     atomic_json(bulk/'tools.json',discovery)
-    records=[]
-    for number,(label,name,args) in enumerate(probes,3):
-        args['locale']='en';target=bulk/f'{label}.json'
-        saved=checkpoint.get(label)
-        if saved and target.exists() and digest(target.read_bytes())==saved['sha256']:
-            records.append(saved);continue
+    # Two connections hide response latency while starts remain globally paced.
+    # Each worker owns its HTTP session; only the main thread writes checkpoints.
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from threading import Lock, local
+    pace_lock=Lock();worker_state=local();next_start=[0.0]
+    def paced():
+        with pace_lock:
+            time.sleep(max(0,next_start[0]-time.monotonic()))
+            next_start[0]=time.monotonic()+1.25
+    def acquire(number,label,name,args):
+        target=bulk/f'{label}.json'
+        if not hasattr(worker_state,'session'):
+            worker_state.session=requests.Session()
+            worker_state.session.headers.update(session.headers)
         result=None
         for attempt in range(4):
-            time.sleep(1.25)
+            paced()
             try:
-                response=session.post('https://arammayhem.com/mcp',json={'jsonrpc':'2.0','id':number,
+                response=worker_state.session.post('https://arammayhem.com/mcp',json={'jsonrpc':'2.0','id':number,
                     'method':'tools/call','params':{'name':name,'arguments':args}},timeout=45)
                 if response.status_code in (429,500,502,503,504) and attempt<3:
                     delay=min(60,max(5,int(response.headers.get('Retry-After','60'))))
                     print(f'arammayhem MCP: transient HTTP {response.status_code}, retry in {delay}s',flush=True)
-                    time.sleep(delay);continue
+                    with pace_lock:next_start[0]=max(next_start[0],time.monotonic()+delay)
+                    continue
                 result=decode(response);break
             except (requests.Timeout,requests.ConnectionError):
                 if attempt==3:raise
@@ -218,8 +240,21 @@ def fetch_arammayhem(workspace,http):
             raise ValueError(f'MCP failed for {label}: {str(result)[:400]}')
         atomic_json(target,result)
         record={'file':label+'.json','tool':name,'arguments':args,'collected_at':now(),'sha256':digest(target.read_bytes()),'unavailable':unavailable}
-        records.append(record);checkpoint[label]=record;atomic_json(http.path,http.checkpoint)
-        if (number-2)%30==0:print(f'arammayhem MCP: {number-2}/{len(probes)}',flush=True)
+        return record
+    pending=[]
+    for number,(label,name,args) in enumerate(probes,3):
+        args['locale']='en';target=bulk/f'{label}.json';saved=checkpoint.get(label)
+        if saved and target.exists() and digest(target.read_bytes())==saved['sha256']:continue
+        pending.append((number,label,name,args))
+    pool=ThreadPoolExecutor(max_workers=2)
+    try:
+        jobs={pool.submit(acquire,*probe):probe[1] for probe in pending}
+        for job in as_completed(jobs):
+            record=job.result();checkpoint[jobs[job]]=record;atomic_json(http.path,http.checkpoint)
+            if len(checkpoint)%30==0:print(f'arammayhem MCP: {len(checkpoint)}/{len(probes)}',flush=True)
+    finally:
+        pool.shutdown(wait=True,cancel_futures=True)
+    records=[checkpoint[label] for label,_,_ in probes]
     final_index,_=http.get('https://arammayhem.com/data/v1/index.json')
     if digest(final_index)!=digest((snapshot/'index.json').read_bytes()):
         raise ValueError('Publisher release changed during MCP acquisition; do not publish mixed data.')
@@ -228,6 +263,8 @@ def fetch_arammayhem(workspace,http):
         'expected_augment_ids':sorted(augments),'expected_requests':len(probes),
         'complete':True,'tools_sha256':digest((bulk/'tools.json').read_bytes()),
         'reuse_status':'MCP research; download CC BY scope not assumed.'})
+    atomic_json(folder/'current.json',{'snapshot':'bulk','complete':True,
+        'manifest_sha256':digest((bulk/'manifest.json').read_bytes())})
     return {'mcp_requests':len(records),'champions':len(champions),'augment_ids':len(augments),'completed_at':now()}
 
 
@@ -253,7 +290,9 @@ def fetch_sources(root,workspace,sources,resume=False):
             elif source=='arammayhem':result=fetch_arammayhem(workspace,http)
             else:result=fetch_rankings(workspace,http,source,champion_catalog(workspace))
             state['completed'][source]=result;atomic_json(marker,state)
-        state['status']='complete';atomic_json(marker,state)
+        state['status']='complete'
+        state.pop('error',None);state.pop('failed_at',None)
+        atomic_json(marker,state)
     except Exception as error:
         state.update(status='failed',error=str(error),failed_at=now());atomic_json(marker,state)
         raise

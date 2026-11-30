@@ -4,11 +4,12 @@ import time
 import unittest
 
 from tools.live.source_cards import SourceReader,SourceCards,panel_rows,combo_rows,fit_combo_text,percent,count
+from tests.reference_data import historical_reader
 
 
 class LiveSourceCardTests(unittest.TestCase):
     def setUp(self):
-        self.reader=SourceReader()
+        self.reader=historical_reader()
 
     def tearDown(self):
         self.reader.close()

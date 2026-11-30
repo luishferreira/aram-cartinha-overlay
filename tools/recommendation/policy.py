@@ -6,6 +6,7 @@ No statistics, source tier or popularity can override its compatibility decision
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -28,16 +29,39 @@ def fingerprint(context):
     return hashlib.sha256(json.dumps(state,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
 
+def evidence_path(root,policy,evidence):
+    """Replay a historical policy against its pinned bytes after a data refresh."""
+    root=Path(root).resolve();source=(root/evidence['path']).resolve()
+    if not source.is_relative_to(root):raise ValueError('Evidence path escaped workspace')
+    if source.is_file() and sha(source)==evidence['sha256']:return source
+    run=policy['data_run']
+    if not re.fullmatch(r'[0-9a-f]{24}',run):raise ValueError('Invalid historical policy run')
+    active=read(root/'data/pipeline/current.json')['run']
+    if active==run:raise ValueError('Policy evidence changed; review a new policy version')
+    registry_path=(root/policy['build_paths']['registry_path']).resolve()
+    if not registry_path.is_relative_to(root) or sha(registry_path)!=policy['build_paths']['registry_sha256']:
+        raise ValueError('Historical registry changed')
+    registry=read(registry_path)
+    manifest_path=root/'data/pipeline/runs'/run/'manifest.json'
+    if registry['data_run']!=run or sha(manifest_path)!=registry['data_manifest_sha256']:
+        raise ValueError('Historical policy manifest changed')
+    manifest=read(manifest_path);artifact=manifest['artifacts'].get(evidence['sha256'])
+    if artifact is None:raise ValueError('Historical policy evidence is not archived')
+    archived=(root/'data/pipeline'/artifact['archive_path']).resolve()
+    if not archived.is_relative_to(root/'data/pipeline/raw') or sha(archived)!=evidence['sha256']:
+        raise ValueError('Historical policy evidence changed')
+    return archived
+
+
 def load_policy(root=ROOT):
     base=root/'data/recommendation';pointer=read(base/'current.json');path=base/pointer['path']
     if base.resolve() not in path.resolve().parents:raise ValueError('Policy path escaped registry')
     if sha(path)!=pointer['sha256']:raise ValueError('Policy hash mismatch')
     policy=read(path)
     if policy['policy_version']!=pointer['policy_version']:raise ValueError('Policy version mismatch')
-    for evidence in policy['source_evidence']:
-        source=root/evidence['path']
-        if root.resolve() not in source.resolve().parents:raise ValueError('Evidence path escaped workspace')
-        if sha(source)!=evidence['sha256']:raise ValueError('Policy evidence changed; review a new policy version')
+    policy['_evidence_resolutions']=[{'original_path':e['path'],
+        'resolved_path':evidence_path(root,policy,e).relative_to(root.resolve()).as_posix(),
+        'sha256':e['sha256']} for e in policy['source_evidence']]
     policy['_policy_sha256']=pointer['sha256']
     policy['_evaluator_sha256']=sha(Path(__file__))
     return policy

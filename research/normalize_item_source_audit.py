@@ -103,7 +103,7 @@ def opgg(tree, url, origin):
         for row in component['data']:
             groups[group].append({'source_position': len(groups[group]) + 1, 'item_ids': row['ids'],
                 'pick_rate': row['pick_rate'] / 100, 'win_rate': row['win_rate'] / 100,
-                'sample_games': int(row['play'].replace(',', '')), 'published': row})
+                'sample_games': int(str(row['play']).replace(',', '')), 'published': row})
     query = next((o['query'] for o in objects if isinstance(o.get('query'), dict) and 'patch' in o['query']), {})
     return {'source': 'opgg', 'url': url, 'artifact': origin, 'query': query,
             'patch': query.get('patch'),

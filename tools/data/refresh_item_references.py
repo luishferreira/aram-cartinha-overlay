@@ -1,0 +1,105 @@
+"""Refresh preserved item pages in an isolated intake, with resumable archives.
+
+Champion rarity recommendations share the same Mayhem pages and are refreshed
+alongside items. No source patch is inferred from the acquisition date.
+"""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import sys
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'research'))
+from audit_item_sources import Archive, write
+from html_tree import Tree
+from normalize_external_pages import clean
+from normalize_item_source_audit import arammayhem, opgg, lemon
+
+
+def collect(root,source):
+    root=Path(root).resolve()
+    if (ROOT/'data/intake').resolve() not in root.parents:
+        raise ValueError('References must be staged inside a patch intake')
+    folder=root/'research/item-sources/patch-refresh'
+    archive=Archive(folder/source)
+    catalog=json.loads((root/'research/champion-snapshots/champion-catalog.json').read_text('utf8'))['champions']
+    champions={c['key'].lower():c['id'] for c in catalog}
+    aliases={re.sub('[^a-z0-9]','',c[field].lower()):c['id'] for c in catalog for field in ['name','key']}
+    if source=='arammayhem':
+        urls=[f'https://arammayhem.com/build/{c["key"].lower()}/' for c in catalog]
+        item_data=json.loads(archive.get('https://arammayhem.com/data/v1/latest/items.json'))
+        item_map={r['itemId']:int(r['gameItemId']) for r in item_data['rows'] if r.get('gameItemId')}
+        names=defaultdict(set)
+        for row in json.loads((root/'research/public-snapshots/opgg-augments-enus.json').read_text('utf8'))['data']:
+            names[clean(row['name'])].add(row['id'])
+        sys.path.insert(0,str(ROOT/'tools/data'))
+        from mayhem_data.adapters import identity_from_research
+        identities=identity_from_research(root)
+        downloads=root/'data/sources/arammayhem'
+        snapshot=json.loads((downloads/'current.json').read_text('utf8'))['snapshot']
+        augment_rows=json.loads((downloads/snapshot/'latest/augments.json').read_text('utf8'))['rows']
+        native_by_slug={r['slug']:r['augmentId'] for r in augment_rows}
+    elif source=='opgg':
+        urls=[f'https://op.gg/lol/modes/aram-mayhem/{c["key"].lower()}/items' for c in catalog]
+    else:
+        old=json.loads((ROOT/'research/item-sources/2026-11-06/manifest.json').read_text('utf8'))
+        urls=[u for u in old['records'] if u.startswith('https://lemonnation.gg/builds/') and '?build=' in u]
+    rows=[]; tiers=[]; unmatched=[]
+    for index,url in enumerate(urls,1):
+        raw=archive.get(url);meta=archive.manifest['records'][url]
+        origin={'file':(archive.out/meta['file']).relative_to(root).as_posix(),
+                'sha256':meta['sha256'],'collected_at':meta['collected_at']}
+        tree=Tree(raw.decode('utf8')).root
+        row=(arammayhem(tree,url,origin,item_map,champions) if source=='arammayhem' else
+             opgg(tree,url,origin) if source=='opgg' else lemon(tree,url,origin))
+        if source=='opgg' and row['published_modes']!=['aram_mayhem']:
+            raise ValueError('Wrong or missing OP.GG mode: '+url)
+        if source=='lemonnation':
+            row['champion_id']=aliases.get(re.sub('[^a-z0-9]','',row['champion_key'].lower()))
+            if row['champion_id'] is None:raise ValueError('Unknown editorial champion: '+url)
+        rows.append(row)
+        if source=='arammayhem':
+            for anchor in tree.find('a',lambda n:n.attrs.get('href','').startswith('/augments/')):
+                rarity=next(anchor.find('span',lambda n:n.attrs.get('data-recommendation-rank')=='rarity'),None)
+                overall=next(anchor.find('span',lambda n:n.attrs.get('data-recommendation-rank')=='overall'),None)
+                if not rarity or not overall:continue
+                title=next(anchor.find('div',lambda n:'title' in n.attrs),None)
+                if title is None:raise ValueError('Recommendation name missing: '+url)
+                name=title.attrs['title'];ids=names[clean(name)]
+                if not ids and name.startswith('Quest: '):ids=names[clean(name.removeprefix('Quest: '))]
+                if not ids:
+                    native=anchor.attrs['href'].rstrip('/').rsplit('/',1)[-1]
+                    resolved=identities.augment(native_by_slug.get(native,native),name)
+                    if resolved.startswith('augment:game:'):ids={int(resolved.rsplit(':',1)[1])}
+                if len(ids)!=1:
+                    unmatched.append({'url':url,'name':name});continue
+                rm=re.fullmatch(r'([SABCDE][+-]?) · #(\d+)',rarity.text())
+                om=re.fullmatch(r'Overall ([SABCDE][+-]?) · #(\d+)',overall.text())
+                if not rm or not om:raise ValueError('Recommendation schema changed: '+url)
+                pick=re.search(r'Appearance rate: ([\d.]+)%',anchor.text())
+                tiers.append({'source':source,'champion_id':row['champion_id'],'augment_id':next(iter(ids)),
+                    'name':name,'tier_raw':rm[1],'rank':int(rm[2]),'overall_tier_raw':om[1],
+                    'overall_rank':int(om[2]),'pick_rate':float(pick[1])/100 if pick else None,
+                    'patch':row['patch'],'stats_date':row['data_date'],'origin':origin,'url':url})
+        if index%20==0:print(f'{source} references: {index}/{len(urls)}',flush=True)
+    if len(rows)!=len(urls):raise ValueError('Incomplete reference acquisition')
+    if source=='arammayhem':
+        write(folder/'unresolved-recommendations.json',unmatched)
+        if unmatched:raise ValueError(f'Unresolved recommendation identities: {unmatched[:8]}')
+        if {r['champion_id'] for r in tiers}!=set(champions.values()):raise ValueError('Incomplete rarity tiers')
+        write(root/'research/external-pages-normalized.json',tiers)
+    write(folder/'normalized'/f'{source}.json',{'schema':'item-source-research-1','metric_unit':'proportion','records':rows})
+    report={'source':source,'pages':len(rows),'patches':dict(Counter(r['patch'] for r in rows)),
+            'recommendations':len(tiers),'complete':True}
+    write(folder/f'{source}-coverage.json',report)
+    return report
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input-root',type=Path,required=True)
+    parser.add_argument('--source',choices=['arammayhem','opgg','lemonnation'],required=True)
+    args=parser.parse_args()
+    print(json.dumps(collect(args.input_root,args.source)))

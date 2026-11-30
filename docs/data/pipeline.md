@@ -90,7 +90,7 @@ data/pipeline/
     data-quality.json           resumo de qualidade e limitações
     source-comparisons.csv      métricas por campeão/carta, sem misturar dimensões
     source-comparisons.json     correlações descritivas dentro de cada campeão
-    combo-review.json           fichas dos 666 combos, com requisitos desconhecidos explícitos
+    combo-review.json           fichas de combos, com requisitos desconhecidos explícitos
     relation-statistics.json    pares/trios com amostras e referências compatíveis
 data/intake/<rodada>/            aquisição retomável, ainda não publicada
 ```
@@ -129,7 +129,9 @@ Relações dependentes são enviadas à fila. Regras revisadas afetadas ficam co
 
 A primeira importação cria uma baseline. Não apresenta todo o catálogo como cartas recém-lançadas. Cada alteração observada no snapshot continua sendo uma alteração de dados da fonte; não prova sozinha que houve mudança real da mecânica.
 
-As notas guardadas atualmente vêm do arammayhem e estão identificadas como resumo de terceiros. Não há ingestão automática das notas oficiais da Riot nesta etapa. Confirmar mudanças relevantes na fonte primária continua sendo parte da revisão, sobretudo antes de validar regras mecânicas.
+As notas presentes na tabela `patch_notes` continuam vindo do arammayhem e estão identificadas como resumo de terceiros. Desde 24/11/2026, o [processo de manutenção por patch](patch-workflow.md) arquiva as notas oficiais da Riot separadamente e acompanha as revisões até o empacotamento. Não há polling agendado nem atualização automática do app. Confirmar e interpretar mudanças relevantes continua sendo parte da revisão, sobretudo antes de validar regras mecânicas.
+
+Para preparar uma candidata sem substituir a publicação ativa, usar `build --baseline-output data/pipeline` junto de um `--output` separado. A primeira construção compara com a base de referência; as seguintes com a candidata anterior. A publicação de referência é apenas lida.
 
 ## Formato de regra local
 

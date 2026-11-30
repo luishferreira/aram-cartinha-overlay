@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "mode": "aram_mayhem",
+  "sources": ["aramkit", "blitz", "opgg", "arammayhem", "aramgg"],
+  "steps": [
+    "impact_review",
+    "catalog_and_languages",
+    "source_freshness",
+    "identities_and_availability",
+    "combos_and_builds",
+    "offline_validation",
+    "ingame_smoke"
+  ],
+  "rules": [
+    "Official Riot notes are primary evidence for announced changes, not statistical rankings.",
+    "Archive raw notes and compare only the Mayhem section; navigation changes are not hotfixes.",
+    "Missing source entries do not prove retirement. New IDs require identity and locale review.",
+    "Catalog patch does not establish statistics patch. Never infer 16.xx and 26.xx equivalence.",
+    "Sources retain their own patch, date, population and provenance; never overwrite old snapshots.",
+    "A delayed or unknown source requires an explicit disposition in the source_freshness review.",
+    "Review completion is tied to the current candidate manifest and official-note section hashes.",
+    "Keep current app, data pointers and releases unchanged until an explicit promotion and release.",
+    "No scheduled polling or automatic release is enabled by this workflow."
+  ]
+}

@@ -40,7 +40,10 @@ def main():
     authentication.add_argument('--key-stdin',action='store_true')
     authentication.add_argument('--key-prompt',action='store_true',help='Read the credential from a terminal with echo disabled')
     parser.add_argument('--sync-champions',action='store_true')
+    parser.add_argument('--output',type=Path,default=OUT,
+                        help='Snapshot directory; use an intake workspace when preparing a patch')
     args=parser.parse_args()
+    output=args.output.resolve()
     if args.key_prompt:
         import getpass
         key=getpass.getpass('ARAMGG key (hidden input): ')
@@ -49,14 +52,14 @@ def main():
         raise SystemExit('Expected an ARAMGG API key on stdin; no credential was displayed or saved.')
     print('Credential accepted in memory.',flush=True)
     opener=build_opener(NoRedirect())
-    OUT.mkdir(parents=True,exist_ok=True)
+    output.mkdir(parents=True,exist_ok=True)
     def public(path):
         with opener.open(Request(BASE+path,headers={'User-Agent':'MayhemResearch/0.2'}),timeout=45) as response:
             return response.read()
     config_bytes=public('config.json');config=json.loads(config_bytes)
     release=config['dataVersion']
     if not re.fullmatch(r'[0-9.]+',release):raise ValueError('Unexpected release identity')
-    folder=OUT/release;folder.mkdir(exist_ok=True)
+    folder=output/release;folder.mkdir(exist_ok=True)
     manifest_path=folder/'manifest.json'
     manifest=json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {
         'base_url':BASE,'release':release,'game_patch':config['gamePatch'],
@@ -114,7 +117,7 @@ def main():
     manifest['release_rechecked_at']=datetime.now(timezone.utc).isoformat()
     manifest['last_known_credits_remaining']=remaining
     write(manifest_path,manifest)
-    write(OUT/'current.json',{'release':release,'snapshot':release,'champion_sync_complete':manifest.get('champion_sync_complete',False)})
+    write(output/'current.json',{'release':release,'snapshot':release,'champion_sync_complete':manifest.get('champion_sync_complete',False)})
     print('Acquisition verified against final public release config; key was not persisted.',flush=True)
 
 

@@ -78,7 +78,13 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(value['uid'],str(uuid.uuid5(NAMESPACE,identity(11,'ad'))))
         self.assertEqual(self.evidence[value['uid']]['path_origin'],'inferred_primary')
         old = json.loads((ROOT/'data/item-sets/runs/18c122b5e8dbceba152107c6/item-sets.json').read_text('utf8'))
-        self.assertTrue({s['uid'] for s in old['itemSets']} <= {s['uid'] for s in self.bundle['itemSets']})
+        # Paths can disappear in a new source patch. Their UIDs stay managed so
+        # stale app-owned sets can be removed, while surviving paths retain IDs.
+        self.assertTrue({s['uid'] for s in old['itemSets']} <= set(self.bundle['managed_uids']))
+        key=lambda s:(s['associatedChampions'][0],s['title'].rsplit(' · ',1)[-1])
+        before={key(s):s['uid'] for s in old['itemSets']}
+        after={key(s):s['uid'] for s in self.bundle['itemSets']}
+        for path in before.keys() & after.keys():self.assertEqual(before[path],after[path])
 
     def test_unavailable_editorial_item_omits_whole_core(self):
         omitted = json.loads((self.folder/'omitted-source-cores.json').read_text('utf8'))
