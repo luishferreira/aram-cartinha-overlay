@@ -51,6 +51,21 @@ class Portraits:
             self.cache[key]=ImageTk.PhotoImage(image,master=self.master)
         return self.cache[key]
 
+    def item_photo(self,ident,size):
+        key=('item',ident,size)
+        if key not in self.cache:
+            if self.zipped and str(ident) in self.manifest.get('items',{}):
+                with Image.open(io.BytesIO(self.zipped.read(f'item-{ident}.png'))) as raw:
+                    image=raw.convert('RGB').resize((size,size),Image.Resampling.LANCZOS)
+            else:
+                image=Image.new('RGB',(size,size),'#253247')
+                ImageDraw.Draw(image).text((size//3,size//5),'?',fill='#93a4bd')
+            self.cache[key]=ImageTk.PhotoImage(image,master=self.master)
+        return self.cache[key]
+
+    def item_name(self,ident):
+        return getattr(self,'manifest',{}).get('items',{}).get(str(ident),{}).get('name')
+
     def spell_name(self,ident):
         from tools.launcher.state import SPELLS
         return getattr(self,'manifest',{}).get('spells',{}).get(str(ident),{}).get('name',SPELLS.get(ident,str(ident)))

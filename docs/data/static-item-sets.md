@@ -1,5 +1,7 @@
 # Arsenais estáticos — 02/11/2026
 
+**Atualização em 30/11 (`static-item-sets-6`, patch 26.23):** desde a release 16.23, o escopo `filtered` do ARAMKit passou a significar "excluir builds com itens vinculados a cartas" e removeu arquétipos inteiros, como Malphite Tanque (26% das partidas). O registro de caminhos usa `filtered` quando existe; um arquétipo ausente de `filtered` usa os perfis `unfiltered` (dados brutos) se pelo menos 1% das partidas o escolhe. A proveniência registra `selection`. Resultado: 396 caminhos ARAMKit (72 da reserva) e 449 conjuntos em 173 campeões. A ordem passa a usar a popularidade `unfiltered`, que cobre todas as partidas e é comparável entre caminhos `filtered` e de reserva; `filtered` só completa um valor ausente. UIDs dependem do caminho, então caminhos recuperados reutilizam os UIDs anteriores, sem duplicação no cliente.
+
 **Atualização em 06/11:** os arsenais agora comparam ARAMKit, OP.GG, Mayhem.com e LemonNation dentro de cada caminho. São 485 conjuntos em 173 campeões. Veja [a implementação e validação atuais](item-set-comparisons.md). O restante deste documento descreve a entrega original e sua evolução até a versão 2.
 
 **Atualização em 10/11:** o prefixo dos títulos passa a `Keitinha · `, por exemplo `Keitinha · Ahri · AP`. A importação adapta os títulos antigos dos snapshots sem alterar os UIDs, os caminhos ou os itens. Os conjuntos existentes do projeto são substituídos normalmente na seleção do campeão, sem duplicação; títulos de arsenais de outros aplicativos permanecem preservados.

@@ -13,7 +13,8 @@ from tools.recommendation.keitinha_score import calculate,popularity_percentiles
 
 from tools.app_paths import app_root
 ROOT = app_root()
-MODULE_VERSION="live-source-cards-0.3.0"
+MODULE_VERSION="live-source-cards-0.4.0"
+LINKED_MIN_SAMPLE=200  # ARAMKit's own default low-sample count threshold.
 
 
 def metric(row, key):
@@ -35,6 +36,18 @@ def number(value):
 def short(text, length):
     text = " ".join(str(text or "").split())
     return text if len(text)<=length else text[:length-1].rstrip()+"…"
+
+
+def linked_variant(context):
+    """Slot of a raw-data ARAMKit item/card link, or None for filtered/duplicated listings."""
+    if context.get("selection")!="unfiltered":
+        return None
+    aggregation,parent=context.get("aggregation"),context.get("reference_parent_slot")
+    if aggregation=="item_all_slots" and parent=="all":
+        return "all"
+    if aggregation=="item_slot" and parent==context.get("slot") and parent not in (None,"all"):
+        return parent
+    return None
 
 
 class SourceReader:
@@ -64,6 +77,9 @@ class SourceReader:
         self.cards={}
         self.editorials={}
         self.combinations={}
+        self.linked={}
+        self.groups=None
+        self.runtime_directory=Path(runtime_directory) if runtime_directory is not None else None
         self.availability={}
         self.labels={}
         self.source_patches={row["source"]:set(json.loads(row["metadata_json"]).get("patches",[]))
@@ -220,6 +236,62 @@ class SourceReader:
                                   -metric(r,"sample_count"),r["source"],r.get("native_id", "")))
         return result
 
+    def linked_items(self, champion_id, card_id):
+        """ARAMKit items marked as heavily bound to this card for this champion (raw data, all slots).
+
+        pick_rate is the source's share of the card's games that built the item; win_rate is
+        for games with both. Observed association only: never a causal uplift or a requirement."""
+        if champion_id is None:
+            return []
+        champion=f"champion:game:{champion_id}"
+        if champion not in self.linked:
+            grouped={}
+            for row in self.db.execute('SELECT o.entity_id,o.context_json,o.metrics_json,o.patch,o.artifact,o.selector '
+                    'FROM observations o JOIN snapshots s ON s.id=o.snapshot_id WHERE s.source="aramkit" '
+                    'AND o.scope="champion_augment_item" AND o.champion_id=? ORDER BY o.id',(champion,)):
+                context=json.loads(row["context_json"])
+                slot=linked_variant(context)
+                if slot is None:
+                    continue
+                entry={"slot":slot,"metrics":json.loads(row["metrics_json"]),"patch":row["patch"],
+                       "artifact":row["artifact"],"selector":row["selector"]}
+                sample=metric(entry,"sample_count")
+                if sample is None or sample<LINKED_MIN_SAMPLE:
+                    continue
+                grouped.setdefault(context["augment_id"],{}).setdefault(row["entity_id"],[]).append(entry)
+            result={}
+            for card,items in grouped.items():
+                rows=[]
+                for item,variants in items.items():
+                    # The largest sample represents the item; slot variants stay as evidence.
+                    variants.sort(key=lambda v:(-metric(v,"sample_count"),v["slot"]!="all",v["slot"]))
+                    rows.append({"item_id":item,"name":self.label(item),"source":"aramkit",**variants[0],
+                                 "variants":variants,"scope":"champion_card_linked_item_raw_data","causal":False})
+                # Most games first; WR never decides the order.
+                rows.sort(key=lambda e:(-metric(e,"sample_count"),e["item_id"]))
+                result[card]=rows
+            self.linked[champion]=result
+        return copy.deepcopy(self.linked[champion].get(f"augment:game:{card_id}",[]))
+
+    def build_groups(self):
+        """AD/AP/Tanque options and card WR inside each group (precomputed in the runtime pack)."""
+        if self.groups is None:
+            if self.runtime_directory is not None:
+                path=self.runtime_directory/"build-groups.json"
+                self.groups=json.loads(path.read_text(encoding="utf-8"))["champions"] if path.exists() else {}
+            else:
+                from tools.recommendation.build_groups import compute
+                self.groups=compute(self.db)["champions"]
+        return self.groups
+
+    def card_groups(self, champion_id, card_id):
+        champion=self.build_groups().get(f"champion:game:{champion_id}") if champion_id is not None else None
+        if not champion:
+            return None
+        return {"options":copy.deepcopy(champion["options"]),"baselines":copy.deepcopy(champion["baselines"]),
+                "card":copy.deepcopy(champion["cards"].get(f"augment:game:{card_id}",{})),
+                "scope":"observational_card_win_rate_inside_build_group","causal":False}
+
     def read(self, champion_id, card_id, selected=()):
         result=copy.deepcopy(self.base(champion_id,card_id))
         notes=self.editorial_options(champion_id,card_id,selected)
@@ -227,6 +299,8 @@ class SourceReader:
         result["combo_evidence"]={"observed":self.observed_combos(champion_id,card_id,selected),
                                   "editorial":notes,"selected_winner":False,
                                   "coverage":"source_published_subset","mechanics_verified":False}
+        result["linked_items"]=self.linked_items(champion_id,card_id)
+        result["build_groups"]=self.card_groups(champion_id,card_id)
         result["selected_ids"]=list(selected)
         return result
 
@@ -335,6 +409,7 @@ class SourceCards:
         self.pending=set()
         self.stop=threading.Event()
         self.failure=None
+        self.groups={}
         self.thread=threading.Thread(target=self.worker,daemon=True,name="mayhem-source-cards")
         self.thread.start()
 
@@ -353,6 +428,11 @@ class SourceCards:
                     pass
         return None
 
+    def champion_groups(self, champion_id):
+        """Group options and item weights for the UI thread; filled once by the worker."""
+        with self.lock:
+            return self.groups.get(f"champion:game:{champion_id}") if champion_id is not None else None
+
     def worker(self):
         reader=None
         try:
@@ -362,6 +442,9 @@ class SourceCards:
             self.log("source_cards_ready",data_run=reader.run,module_version=MODULE_VERSION,
                      score_version=SCORE_VERSION,
                      runtime_generation=reader.runtime_generation)
+            groups=reader.build_groups()
+            with self.lock:
+                self.groups=groups
             while not self.stop.is_set():
                 try:
                     key=self.queue.get(timeout=.2)

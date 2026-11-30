@@ -28,6 +28,24 @@ As consultas e o cache rodam no worker existente, fora do OCR e da interface, co
 
 Desde 09/11/2026, o [Keitinha Score](keitinha-score.md) acrescenta uma média explícita de quatro entradas com pesos iguais: tiers ARAMKit/Blitz/Mayhem e popularidade normalizada OP.GG. O tier OP.GG é preservado para consulta e excluído dessa média. Não há tier próprio, escolha automática ou estimativa condicionada ao caminho de itens. As informações são gerais do campeão. Dados por etapa e perfis de build permanecem na base para evoluções futuras.
 
+## Build do jogador: AD · AP · Tanque — 30/11/2026
+
+Os arquétipos do ARAMKit foram agrupados pela semelhança do efeito das cartas entre eles (correlação da diferença de WR da carta, por campeão e carta com pelo menos 1.000 partidas, patch 26.23): crit, letalidade, bruiser e AD ficam entre 0,82 e 0,89; on-hit fica entre 0,66 e 0,86 com eles e 0,62 com AP; AP × crit é 0,25; tank fica entre 0,43 e 0,65 com os demais. Grupos: **AD** (ad, crit, letalidade, bruiser, on-hit), **AP** (ap, híbrido, utilidade, esta última com pouco dado) e **Tanque**.
+
+Um grupo é oferecido quando pelo menos 10% das partidas do campeão o usam (`unfiltered`). Em 26.23, 37 dos 173 campeões têm mais de um grupo. Só nesses aparece o seletor, abaixo de `Comparar fontes` / `Observações`. A escolha inicial é o grupo dos itens já comprados (participação dos itens nos perfis gerais de cada grupo do campeão) e, sem itens com dado, o grupo mais comum; ela aparece como `· auto`. Um clique fixa a escolha até trocar de campeão.
+
+O cabeçalho de cada carta mostra, entre o pick OP.GG e o Keitinha Score, a diferença entre o WR das partidas com a carta naquele grupo e o WR do grupo, por exemplo `AP +11,8 pp` (verde acima, rosa abaixo). Abaixo de 1.000 partidas com a carta no grupo, aparece `AP —`. Campeões com um só grupo também mostram o indicador, sem seletor. `Observações` lista todos os grupos com WR da carta, WR da build, diferença e partidas. A fonte são os totais por arquétipo que o ARAMKit publica (`archetype_metrics`), com e sem a carta. É uma associação observada: não considera a etapa em que a carta foi escolhida, as demais cartas, nem prova causa. O Keitinha Score não muda.
+
+Dados em `build-groups.json` do pacote `overlay-data-pack-5`, calculados por `tools/recommendation/build_groups.py` e conferidos contra a base de pesquisa no build do pacote.
+
+## Itens vinculados à carta — 30/11/2026
+
+A caixa abaixo de cada carta, a mesma dos combos e notas, mostra até três ícones de itens que o ARAMKit marca como vinculados àquela carta para o campeão atual (`augmentSpecific`, dados brutos). Cada ícone traz duas medidas: a parcela das partidas com a carta que fizeram o item e o WR das partidas com carta e item. É o WR do cenário em que o jogador pega a carta oferecida, por isso aparece aqui. A ordem é por número de partidas, nunca por WR. Itens que o jogador já tem (API local) ficam com borda verde. Sem vínculo, a linha não aparece.
+
+Cada item usa a variante com mais partidas entre "qualquer slot" e "Nº item"; as demais ficam em `variants` no JSON. Vínculos com menos de 200 partidas (o limite padrão do próprio ARAMKit) são omitidos. `Observações` lista todos os itens com slot, parcela, WR, partidas e a diferença reportada pela fonte (`synergyDelta`, sem ajuste). A associação é observada: não prova que o item causa vitória nem que é obrigatório. A interpretação exata do denominador da parcela é a do ARAMKit e foi conferida só aproximadamente.
+
+Ícones e nomes PT-BR vêm do Data Dragon da versão fixada em `research/launcher-assets` (`python -m tools.release.launcher_assets items --version <versão>`), empacotados em `champion-portraits.zip`. O pacote `overlay-data-pack-4` inclui as linhas `champion_augment_item` brutas por slot e de todos os slots.
+
 ## Base e execução
 
 O módulo `tools/live/source_cards.py` abre o run apontado por `data/pipeline/current.json` com SQLite `mode=ro` e `query_only=ON`. A entrega foi validada na base `dc9801256aed94c6069941d5`, de 30/10. Não há coleta externa nem atualização automática por patch nesta etapa. Datas e patches são os publicados pelas fontes; diferenças como `16.21` e `26.21` são preservadas nos registros, sem presumir alinhamento. A interface não exibe datas, patches, cabeçalho de snapshot ou quantidade de jogos. Amostras continuam preservadas nos dados locais. WORLD aparece como `global`; a popularidade CN não é exibida.

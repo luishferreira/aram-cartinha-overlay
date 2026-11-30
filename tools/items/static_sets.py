@@ -11,7 +11,7 @@ from tools.live.source_cards import SourceReader, metric
 
 from tools.app_paths import app_root
 ROOT = app_root()
-VERSION = "static-item-sets-5"
+VERSION = "static-item-sets-6"
 NAMESPACE = uuid.UUID("2e701da9-4d06-478c-9443-a2fe6965c886")
 TITLE_PREFIX = "Keitinha · "
 LEGACY_TITLE_PREFIXES = ("Mayhem · ", "Mayhem - ")
@@ -117,6 +117,7 @@ def build_set(champion, path, profiles, label, champion_options=()):
               "preferredItemSlots":[], "blocks":blocks}
     validate_set(result)
     provenance = {"path_id":path["id"], "champion_key":champion["key"], "source":"aramkit",
+                  "selection":path.get("selection", "filtered"),
                   "profile_id":profile["id"], "profile_metrics":profile["metrics"],
                   "artifact":profile["artifact"], "patch":profile["patch"], "selector":profile["selector"],
                   "route_selector":route["selector"], "route_metrics":route["metrics"],
@@ -145,21 +146,30 @@ def validate_set(value):
 
 
 def order_sets_by_popularity(sets, evidence, db):
-    """Use the champion's path popularity, never a core's conditional pick rate or WR."""
+    """Use the champion's path popularity, never a core's conditional pick rate or WR.
+
+    Raw-data (unfiltered) popularity covers every game, so filtered and fallback paths
+    of one champion share a denominator; filtered is only used if raw data is absent."""
     popularity = {}
     for row in db.execute('SELECT o.champion_id,o.context_json,o.metrics_json,o.patch,o.artifact,o.selector '
                           'FROM observations o JOIN snapshots s ON s.id=o.snapshot_id '
                           'WHERE s.source="aramkit" AND o.scope="champion_build"'):
         context = json.loads(row['context_json'])
-        if context.get('selection') != 'filtered':
+        selection = context.get('selection')
+        if selection not in ('filtered', 'unfiltered'):
             continue
         value = json.loads(row['metrics_json']).get('pick_rate', {}).get('value')
         if type(value) not in (int, float) or not 0 <= value <= 1:
             continue
         key = (row['champion_id'], context.get('archetype'))
-        if key in popularity and popularity[key]['pick_rate'] != value:
-            raise ValueError('Ambiguous path popularity: '+str(key))
-        popularity[key] = {'pick_rate':value, 'source':'aramkit', 'patch':row['patch'],
+        current = popularity.get(key)
+        if current and current['selection'] == selection:
+            if current['pick_rate'] != value:
+                raise ValueError('Ambiguous path popularity: '+str(key))
+            continue
+        if current and current['selection'] == 'unfiltered':
+            continue
+        popularity[key] = {'pick_rate':value, 'source':'aramkit', 'selection':selection, 'patch':row['patch'],
                            'artifact':row['artifact'], 'selector':row['selector']}
     groups = defaultdict(list)
     for item_set in sets:
@@ -168,7 +178,7 @@ def order_sets_by_popularity(sets, evidence, db):
         path_key = evidence[uid]['path_id'].rsplit(':', 1)[1]
         reference = popularity.get((f'champion:game:{champion_id}', path_key))
         evidence[uid]['ordering'] = {'method':'champion_path_popularity_desc',
-            'scope':'aramkit_filtered_champion_build', 'reference':reference,
+            'scope':'aramkit_champion_build_raw_data_preferred', 'reference':reference,
             'missing_data':'after_measured_paths; title_tiebreak'}
         groups[champion_id].append(item_set)
     ordered = []
@@ -218,8 +228,8 @@ def export_all(root=ROOT):
             profiles = []
             for row in reader.db.execute(
                 'SELECT id,metrics_json,item_set_json,routes_json,artifact,patch,selector FROM build_profiles '
-                'WHERE champion_id=? AND archetype=? AND augment_id IS NULL AND selection="filtered"',
-                (path["champion_id"], path["native_key"])):
+                'WHERE champion_id=? AND archetype=? AND augment_id IS NULL AND selection=?',
+                (path["champion_id"], path["native_key"], path.get("selection", "filtered"))):
                 profile = dict(row)
                 for field in ("metrics", "item_set", "routes"):
                     profile[field] = json.loads(profile.pop(field+"_json"))

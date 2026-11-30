@@ -29,6 +29,7 @@ from tools.live.windows_host import WindowsHost
 from tools.live.session_history import load_history, process_key
 from tools.live.source_cards import SourceCards, combo_rows
 from tools.live.compact_overlay import CompactCards
+from tools.recommendation.build_groups import infer as infer_group
 from tools.live.hotkeys import OverlayHotkeys
 from tools.live.data_paths import resource
 
@@ -100,6 +101,8 @@ class DebugApp:
         self.root.update_idletasks()
         self.hwnd = self.host.make_overlay(self.root.winfo_id(), show=False)
         self.compact = CompactCards(self.root, self.host, demo=args.demo, log=self.log, on_close=self.close)
+        self.compact.on_group = self.choose_group
+        self.group_choice = {"champion": None, "manual": None}
         if not args.demo:
             self.log("overlay_capture_exclusion", windows=self.host.capture_exclusions,
                      all_excluded=all(self.host.capture_exclusions.values()))
@@ -137,9 +140,9 @@ class DebugApp:
 
     def seed_demo(self):
         now = time.monotonic()
-        self.tracker.set_match("demo", {"name": "Master Yi", "champion_id": 11, "level": 12}, now)
+        self.tracker.set_match("demo", {"name": "Ashe", "champion_id": 22, "level": 12, "item_ids": [3115, 3006]}, now)
         self.tracker.selected = [{"id": key, "catalog_name": self.labels[key], "confidence": "demo"} for key in (2141, 1029)]
-        self.tracker.offer = [{"id": key, "catalog_name": self.labels[key], "slot": slot} for slot, key in enumerate((3086, 1058, 1015))]
+        self.tracker.offer = [{"id": key, "catalog_name": self.labels[key], "slot": slot} for slot, key in enumerate((2087, 1081, 1105))]
         self.tracker.offer_seen_at = now
         self.offer_tags = [{**card,"generation":0,"observed_at":now,"detected_at":now,
                             "sampled_at":now,"panel_seen_at":now} for card in self.tracker.offer]
@@ -241,10 +244,30 @@ class DebugApp:
             self.log("ui_error", detail=traceback.format_exc())
         self.root.after(20, self.tick)
 
+    def choose_group(self, group):
+        self.group_choice["manual"] = group
+        self.log("build_group_selected", group=group, champion_id=self.group_choice["champion"], demo=self.args.demo)
+
+    def active_group(self, champion_id, owned):
+        """Manual choice for this champion, else the group of bought items, else the most common one."""
+        if self.group_choice["champion"] != champion_id:
+            self.group_choice = {"champion": champion_id, "manual": None}
+        data = self.source_cards.champion_groups(champion_id)
+        options = data["options"] if data else []
+        groups = [o["group"] for o in options]
+        if not groups:
+            return options, None, False
+        if self.group_choice["manual"] in groups:
+            return options, self.group_choice["manual"], True
+        inferred = infer_group(data, owned)
+        return options, inferred if inferred in groups else groups[0], False
+
     def render_card_tags(self, tags, game, enabled, now, view):
         champion=view.get("champion") or {}
         champion_id=champion.get("champion_id")
         selected=tuple(sorted({c["id"] for c in view.get("selected",[])}))
+        owned=champion.get("item_ids") or ()
+        options,group,manual=self.active_group(champion_id,owned)
         for slot,(window,widgets,handle) in enumerate(self.card_windows):
             tag = tags[slot]
             visible = enabled and (game is not None or self.args.demo) and tag is not None
@@ -257,7 +280,7 @@ class DebugApp:
                 continue
             text = self.labels.get(tag["id"], tag["catalog_name"])
             card = self.source_cards.get(champion_id, tag["id"], selected)
-            self.compact.render_slot(slot, text, card, game)
+            self.compact.render_slot(slot, text, card, game, owned, group)
             contextual = combo_rows(card)
             signature = (tag["id"],tag["generation"])
             if self.tag_drawn[slot] != signature:
@@ -277,8 +300,11 @@ class DebugApp:
                 path=self.run/f"source-card-{champion_id}-{tag['id']}.json"
                 atomic_json(path,card)
 
-        self.compact.render_controls(enabled and (game is not None or self.args.demo), game,
+        controls = enabled and (game is not None or self.args.demo)
+        self.compact.render_controls(controls, game,
                                      self.root.winfo_x(), self.root.winfo_y(), self.panel_height)
+        self.compact.render_groups(controls and any(name != "—" for name in self.compact.names), options, group,
+                                   manual, self.root.winfo_x(), self.root.winfo_y()+self.panel_height+39)
 
     def render(self, view):
         champion = view["champion"]

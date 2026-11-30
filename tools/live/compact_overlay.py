@@ -9,6 +9,10 @@ MINT = "#91e4c5"
 GOLD = "#ddc28d"
 CENTERS = (592, 960, 1328)
 COMBO_Y = 808  # Native reroll buttons occupy the area below the cards, through y~800.
+ROSE = "#c2a4b1"
+ITEM_ICON = 26
+LINKED_SHOWN = 3
+COMBO_HEIGHT, ITEMS_HEIGHT = 100, 46
 SOURCES = (("AK", "aramkit"), ("BL", "blitz"), ("OP", "opgg"), ("AM", "arammayhem_champion_tier"))
 
 
@@ -50,6 +54,83 @@ def combo_summary(card):
     return None
 
 
+def group_indicator(card, group):
+    """Card WR inside the active build group minus that group's WR; '—' without enough games."""
+    if not group or not card or card.get("error"):
+        return None, MUTED
+    effect = ((card.get("build_groups") or {}).get("card") or {}).get(group)
+    if not effect:
+        return f"{group} —", MUTED
+    delta = effect["delta"]
+    return f'{group} {points(delta)}', MINT if delta > 0 else ROSE if delta < 0 else TEXT
+
+
+def points(delta):
+    return f'{delta*100:+.1f} pp'.replace(".", ",")
+
+
+def group_section(card):
+    groups = (card or {}).get("build_groups") or {}
+    if not groups.get("options"):
+        return None
+    lines = []
+    for option in groups["options"]:
+        group = option["group"]
+        base = groups["baselines"].get(group, {})
+        effect = groups["card"].get(group)
+        if effect:
+            lines.append(f'{group}: {percent(effect["win_rate"])} com a carta · {percent(base.get("win_rate"))} na build · '
+                         f'{points(effect["delta"])} · {count_text(effect["sample_count"])} partidas')
+        else:
+            lines.append(f'{group}: menos de 1.000 partidas com a carta nesta build')
+    return ("ARAMKit · WR da carta por build (observado)", "\n".join(lines))
+
+
+def whole_percent(value):
+    return f"{round(value*100)}%" if value is not None else "—"
+
+
+def item_number(entity):
+    return int(entity.rsplit(":", 1)[1])
+
+
+def linked_item_cells(card, owned=()):
+    """Up to three card-linked items: share of the card's games that built it and WR of card+item."""
+    if not card or card.get("error"):
+        return []
+    owned = set(owned or ())
+    cells = []
+    for entry in card.get("linked_items", [])[:LINKED_SHOWN]:
+        ident = item_number(entry["item_id"])
+        cells.append((ident, whole_percent(metric(entry, "pick_rate")), "WR "+whole_percent(metric(entry, "win_rate")),
+                      ident in owned))
+    return cells
+
+
+def slot_text(slot):
+    return "qualquer slot" if slot == "all" else f"{slot}º item"
+
+
+def linked_item_section(card, item_name=None):
+    entries = (card or {}).get("linked_items", [])
+    if not entries:
+        return None
+    lines = []
+    for entry in entries:
+        ident = item_number(entry["item_id"])
+        name = (item_name(ident) if item_name else None) or entry["name"]
+        delta = metric(entry, "synergy_delta")
+        delta = f'{delta*100:+.1f} pp'.replace(".", ",") if delta is not None else "—"
+        lines.append(f'{name} · {slot_text(entry["slot"])}\n'
+                     f'{percent(metric(entry, "pick_rate"))} de quem pegou · WR {percent(metric(entry, "win_rate"))} · '
+                     f'{count_text(metric(entry, "sample_count"))} partidas · diferença da fonte {delta}')
+    return ("ARAMKit · itens com esta carta (associação observada)", "\n\n".join(lines))
+
+
+def count_text(value):
+    return f"{value:,}".replace(",", ".") if value is not None else "—"
+
+
 def comparison_rows(cards):
     """Show consensus separately while preserving the original source indicators."""
     values = [[] for _ in range(10)]
@@ -77,7 +158,7 @@ def comparison_rows(cards):
     return list(zip(labels, values))
 
 
-def observation_sections(card):
+def observation_sections(card, item_name=None):
     """Full eligible evidence, with editorial membership separate from requirements."""
     if card is None:
         return [("", "Carregando observações…")]
@@ -85,6 +166,12 @@ def observation_sections(card):
         return [("", "Base local indisponível")]
     evidence = card.get("combo_evidence", {})
     sections = []
+    groups = group_section(card)
+    if groups:
+        sections.append(groups)
+    items = linked_item_section(card, item_name)
+    if items:
+        sections.append(items)
     for note in evidence.get("editorial", []):
         lines = [note["text"]]
         if note.get("member_names"):
@@ -118,6 +205,8 @@ class CompactCards:
         self.cards = [None]*3
         self.details_open = False
         self.notes_open = False
+        self.icons = None
+        self.combo_layout = [None]*3
         self.detail_content = None
         self.notes_content = None
         for slot in range(3):
@@ -140,20 +229,34 @@ class CompactCards:
             pick.pack(side='left')
             score=tk.Label(row,text='Keitinha Score  —',bg=BG,fg=MINT,font=('Segoe UI',9,'bold'))
             score.pack(side='right')
-            self.headers.append((window, {"letters": letters, "pick": pick, "score":score}, handle))
+            group=tk.Label(row,text='',bg=BG,fg=MUTED,font=('Segoe UI',9),padx=0)
+            group.pack(side='left',expand=True)
+            self.headers.append((window, {"letters": letters, "pick": pick, "score":score, "group":group}, handle))
 
             window, frame, handle = self.window(310, 100)
             accent = tk.Frame(frame, bg=MINT, width=2)
             accent.pack(side="left", fill="y", padx=(0, 8))
             stack = tk.Frame(frame, bg=BG)
             stack.pack(side="left", fill="both", expand=True)
-            widgets = {"accent": accent}
+            widgets = {"accent": accent, "stack": stack, "texts": []}
             for key, size, weight, color in (("kind", 8, "bold", MINT), ("value", 10, "bold", TEXT),
                                              ("source", 8, "normal", MUTED)):
                 label = tk.Label(stack, text="", bg=BG, fg=color, font=("Segoe UI", size, weight),
                                  justify="left", anchor="w", wraplength=270, padx=0, pady=0)
-                label.pack(fill="x", pady=(0, 4 if key != "source" else 0))
                 widgets[key] = label
+                widgets["texts"].append((label, 4 if key != "source" else 0))
+            # Card-linked items: icon plus share of the card's games and WR of card+item.
+            items = tk.Frame(stack, bg=BG)
+            cells = []
+            for _ in range(LINKED_SHOWN):
+                cell = tk.Frame(items, bg=BG)
+                icon = tk.Label(cell, bg=BG, bd=0, highlightthickness=1, highlightbackground=EDGE)
+                icon.pack(side="left")
+                text = tk.Label(cell, text="", bg=BG, fg=TEXT, font=("Segoe UI", 8), justify="left",
+                                anchor="w", padx=4, pady=0)
+                text.pack(side="left")
+                cells.append({"frame": cell, "icon": icon, "text": text})
+            widgets["items"], widgets["cells"] = items, cells
             self.combos.append((window, widgets, handle))
             if demo:
                 window, frame, handle = self.window(310, 500)
@@ -180,6 +283,17 @@ class CompactCards:
             tk.Button(frame, text="Fechar prévia ×", command=on_close, bg="#273440", fg=TEXT,
                       activebackground="#3b4a57", activeforeground=TEXT, relief="flat", bd=0,
                       font=("Segoe UI", 9), cursor="hand2", takefocus=False).pack(side="right", fill="y", padx=(1, 0))
+        # Build group selector: only shown when the champion has more than one common group.
+        self.group_bar, frame, self.group_handle = self.window(self.control_width, 28, interactive=True, padding=0)
+        self.group_buttons = {}
+        self.group_content = None
+        self.on_group = None
+        for group in ("AD", "AP", "Tanque"):
+            button = tk.Button(frame, text=group, bg="#1b2b38", fg=MUTED, activebackground="#294354",
+                               activeforeground=TEXT, relief="flat", bd=0, font=("Segoe UI", 9),
+                               cursor="hand2", takefocus=False,
+                               command=lambda g=group: self.on_group and self.on_group(g))
+            self.group_buttons[group] = button
         self.details, frame, self.details_handle = self.window(1046, 260, interactive=True)
         frame.configure(pady=3)
         top = tk.Frame(frame, bg=BG)
@@ -269,6 +383,44 @@ class CompactCards:
             window.deiconify()
             self.host.make_overlay(window.winfo_id(), interactive=interactive)
 
+    def item_icons(self):
+        if self.icons is None:
+            try:
+                from tools.app_paths import app_root
+                from tools.launcher.portraits import Portraits
+                self.icons = Portraits(app_root(), self.root)
+            except Exception as error:
+                self.icons = False
+                self.log("item_icons_unavailable", error_type=type(error).__name__, detail=str(error))
+        return self.icons or None
+
+    def item_name(self, ident):
+        icons = self.item_icons()
+        return icons.item_name(ident) if icons else None
+
+    def layout_combo(self, slot, summary, cells):
+        _, widgets, _ = self.combos[slot]
+        layout = (bool(summary), len(cells))
+        if self.combo_layout[slot] == layout:
+            return
+        for label, _ in widgets["texts"]:
+            label.pack_forget()
+        widgets["items"].pack_forget()
+        if summary:
+            for label, pady in widgets["texts"]:
+                label.pack(fill="x", pady=(0, pady))
+        if cells:
+            widgets["items"].pack(fill="x", pady=(6 if summary else 0, 0))
+        for index, cell in enumerate(widgets["cells"]):
+            if index < len(cells):
+                cell["frame"].pack(side="left", padx=(0, 10))
+            else:
+                cell["frame"].pack_forget()
+        self.combo_layout[slot] = layout
+
+    def combo_height(self, summary, cells):
+        return (COMBO_HEIGHT if summary else 14) + (ITEMS_HEIGHT if cells else 0) - (0 if summary or not cells else 8)
+
     def clipped(self, label, text, lines=1, width=270):
         font = label.cget("font")
         return fit_combo_text([text], lambda value: int(self.root.tk.call("font", "measure", font, value)), width, lines)
@@ -279,19 +431,22 @@ class CompactCards:
             if slot<len(collection) and collection[slot][0].state() != "withdrawn":
                 collection[slot][0].withdraw()
 
-    def render_slot(self, slot, name, card, game):
+    def render_slot(self, slot, name, card, game, owned=(), group=None):
         ox, oy = (game["x"], game["y"]) if game else (0, 0)
         x = ox+CENTERS[slot]-155
         self.cards[slot], self.names[slot] = card, name
         window, widgets, _ = self.headers[slot]
         grades, summary = tiers(card), combo_summary(card)
+        cells = tuple(linked_item_cells(card, owned))
         rank = card.get("opgg_popularity") if card and not card.get("error") else None
-        pick = f'Pick OP  #{rank["rank"]}' if rank else "Pick OP  —"
+        pick = f'Pick OP #{rank["rank"]}' if rank else "Pick OP —"
         if card and card.get("error"):
             pick = "Base local indisponível"
         score='Keitinha Score  '+score_text(card)
-        content = (grades, pick, score, summary, name)
+        indicator = group_indicator(card, group)
+        content = (grades, pick, score, summary, name, cells, indicator)
         if self.content[slot] != content:
+            widgets["group"].configure(text=indicator[0] or "", fg=indicator[1])
             for label, tier in zip(widgets["letters"], grades):
                 color = MUTED if tier=="—" else MINT if tier.startswith("S") else "#b3cbe7" if tier.startswith("A") else "#c2a4b1"
                 label.configure(text=tier, fg=color)
@@ -304,12 +459,25 @@ class CompactCards:
                 cw["value"].configure(text=self.clipped(cw["value"], value, 2))
                 cw["source"].configure(text=self.clipped(cw["source"], source))
                 cw["accent"].configure(bg=color)
+            _, cw, _ = self.combos[slot]
+            if cells and not summary:
+                cw["accent"].configure(bg=MUTED)
+            icons = self.item_icons() if cells else None
+            for cell, (ident, share, wr, mine) in zip(cw["cells"], cells):
+                if icons:
+                    photo = icons.item_photo(ident, ITEM_ICON)
+                    cell["icon"].configure(image=photo)
+                    cell["icon"].image = photo
+                cell["icon"].configure(highlightbackground=MINT if mine else EDGE,
+                                       highlightthickness=2 if mine else 1)
+                cell["text"].configure(text=f"{share}\n{wr}", fg=MINT if mine else TEXT)
+            self.layout_combo(slot, summary, cells)
             if self.demo:
                 self.native[slot][1].configure(text=name)
             self.content[slot] = content
         self.show(window, x, oy+108, 310, 78)
-        if summary and not self.details_open and not self.notes_open:
-            self.show(self.combos[slot][0], x, oy+COMBO_Y, 310, 100)
+        if (summary or cells) and not self.details_open and not self.notes_open:
+            self.show(self.combos[slot][0], x, oy+COMBO_Y, 310, self.combo_height(summary, cells))
         elif self.combos[slot][0].state() != "withdrawn":
             self.combos[slot][0].withdraw()
         if self.demo:
@@ -333,7 +501,7 @@ class CompactCards:
         if not self.notes_open:
             self.notes.withdraw()
             return
-        sections = [observation_sections(card) if name != "—" else [("", "—")]
+        sections = [observation_sections(card, self.item_name) if name != "—" else [("", "—")]
                     for name, card in zip(self.names, self.cards)]
         content = (tuple(self.names), tuple(tuple(column) for column in sections))
         if content != self.notes_content:
@@ -354,6 +522,27 @@ class CompactCards:
         ox, oy = (game["x"], game["y"]) if game else (0, 0)
         self.show(self.notes, ox+437, oy+204, 1046, 488, interactive=True)
 
+    def render_groups(self, visible, options, active, manual, root_x, y):
+        groups = tuple(o["group"] for o in options or ())
+        if not visible or len(groups) < 2:
+            self.group_bar.withdraw()
+            return
+        content = (groups, active, manual)
+        if content != self.group_content:
+            for button in self.group_buttons.values():
+                button.pack_forget()
+            for index, group in enumerate(groups):
+                button = self.group_buttons[group]
+                selected = group == active
+                # A choice inferred from items is marked as automatic; a click makes it manual.
+                label = group+(" · auto" if selected and not manual else "")
+                button.configure(text=label, bg="#294354" if selected else "#1b2b38",
+                                 fg=MINT if selected else MUTED,
+                                 font=("Segoe UI", 9, "bold" if selected else "normal"))
+                button.pack(side="left", fill="both", expand=True, padx=(1 if index else 0, 0))
+            self.group_content = content
+        self.show(self.group_bar, root_x, y, self.control_width, 28, interactive=True)
+
     def render_controls(self, visible, game, root_x, root_y, root_height):
         if not visible or not any(name!="—" for name in self.names):
             self.details_open = False
@@ -363,6 +552,7 @@ class CompactCards:
             self.control.withdraw()
             self.details.withdraw()
             self.notes.withdraw()
+            self.group_bar.withdraw()
             return
         self.show(self.control, root_x, root_y+root_height+5, self.control_width, 32, interactive=True)
         self.render_notes(game)
@@ -386,4 +576,4 @@ class CompactCards:
                 "combo_hwnds": [int(w[2]) for w in self.combos],
                 "native_hwnds": [int(w[2]) for w in self.native],
                 "control_hwnd": int(self.control_handle), "details_hwnd": int(self.details_handle),
-                "notes_hwnd": int(self.notes_handle)}
+                "notes_hwnd": int(self.notes_handle), "group_hwnd": int(self.group_handle)}

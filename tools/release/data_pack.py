@@ -12,7 +12,7 @@ from tools.items.static_sets import ROOT, encode, load_export
 from tools.live.data_paths import active_pack, file_hash, load_pack
 from tools.live.source_cards import SourceReader, panel_rows, combo_rows
 
-VERSION = 'overlay-data-pack-3'
+VERSION = 'overlay-data-pack-5'
 TABLES = ('sources','snapshots','artifacts','entities','catalog','observations','relations')
 INDEXES = ('observations_lookup','observations_champion','catalog_entity','relations_champion')
 
@@ -28,7 +28,17 @@ def connect(path):
     return db
 
 
+def linked_item_row(row):
+    """Raw-data item/card links, all-slot and per-slot; filtered and re-listed copies stay in research."""
+    if row['scope']!='champion_augment_item' or row['source']!='aramkit':
+        return False
+    from tools.live.source_cards import linked_variant
+    return linked_variant(json.loads(row['context_json'])) is not None
+
+
 def keep_observation(row):
+    if row['scope']=='champion_augment_item':
+        return linked_item_row(row)
     # The popularity ranking reads all OP.GG champion rows, even if hidden in the panel.
     if row['source']=='opgg' and row['scope']=='champion':
         return True
@@ -45,7 +55,8 @@ def keep_observation(row):
 def source_rows(db, table):
     if table=='observations':
         rows = db.execute('SELECT o.*,s.source FROM observations o JOIN snapshots s ON s.id=o.snapshot_id '
-            'WHERE o.entity_id LIKE "augment:game:%" AND (o.champion_id IS NOT NULL OR o.scope="global") ORDER BY o.id')
+            'WHERE (o.entity_id LIKE "augment:game:%" AND (o.champion_id IS NOT NULL OR o.scope="global")) '
+            'OR (o.scope="champion_augment_item" AND o.champion_id IS NOT NULL) ORDER BY o.id')
         for row in rows:
             if keep_observation(row):
                 yield tuple(row)[:-1]
@@ -147,6 +158,10 @@ def compare(root, folder, source=None):
             bundle,_ = load_export(root,runtime=False)
             if read(folder/'launcher.json')!=compile_launcher(root,source,bundle):
                 raise ValueError('Runtime launcher data differs from pinned research')
+        if (folder/'build-groups.json').exists():
+            from tools.recommendation.build_groups import compute as build_groups
+            if (folder/'build-groups.json').read_bytes()!=encode(build_groups(source)):
+                raise ValueError('Runtime build groups differ from research')
         if (folder/'champion-portraits.zip').exists():
             from tools.release.launcher_assets import verify_archive
             if verify_archive(root,folder/'champion-portraits.zip')!=len(champions):
@@ -204,6 +219,8 @@ def build(root=ROOT):
         from tools.release.launcher_data import compile_launcher
         launcher = compile_launcher(root,source,bundle)
         (temp/'launcher.json').write_bytes(encode(launcher))
+        from tools.recommendation.build_groups import compute as build_groups
+        (temp/'build-groups.json').write_bytes(encode(build_groups(source)))
         from tools.release.launcher_assets import archive
         archive(root,temp/'champion-portraits.zip')
         files = {p.name:file_hash(p) for p in sorted(temp.iterdir())}

@@ -16,6 +16,7 @@ import card_evidence
 ROOT=Path(__file__).resolve().parents[2]
 LABELS={'ad':'AD','ap':'AP','bruiser':'Lutador','crit':'Crítico','hybrid':'Híbrido',
         'lethality':'Letalidade','on_hit':'Efeitos ao contato','tank':'Tanque','utility':'Utilidade'}
+FALLBACK_MIN_PICK_RATE=0.01
 PROFILE_COLUMNS='id,champion_id,augment_id,selection,archetype,patch,artifact,selector,context_json,metrics_json,item_set_json'
 
 
@@ -62,13 +63,21 @@ def extract_registry(root,run):
         conditional={}
         for row in db.execute('SELECT champion_id,archetype,count(*) AS profiles,count(distinct augment_id) AS cards FROM build_profiles WHERE augment_id IS NOT NULL GROUP BY champion_id,archetype'):
             conditional[row['champion_id'],row['archetype']]={'profiles':row['profiles'],'cards':row['cards']}
-        for row in db.execute('SELECT champion_id,archetype,count(*) AS profiles FROM build_profiles WHERE augment_id IS NULL AND selection="filtered" GROUP BY champion_id,archetype ORDER BY champion_id,archetype'):
-            champion=row['champion_id'];key=row['archetype'];counts=conditional.get((champion,key),{'profiles':0,'cards':0})
+        popularity=general_path_popularity(db)
+        general={}
+        for row in db.execute('SELECT champion_id,archetype,selection,count(*) AS profiles FROM build_profiles WHERE augment_id IS NULL AND selection IN ("filtered","unfiltered") GROUP BY champion_id,archetype,selection'):
+            general.setdefault((row['champion_id'],row['archetype']),{})[row['selection']]=row['profiles']
+        fallbacks=0
+        for (champion,key),selections in sorted(general.items()):
+            selection=general_path_selection(selections,popularity.get((champion,key,'unfiltered')))
+            if selection is None:continue
+            fallbacks+=selection=='unfiltered'
+            counts=conditional.get((champion,key),{'profiles':0,'cards':0})
             paths.append({'id':path_id(champion,key),'champion_id':champion,
                 'champion_name':lookup.get(champion,{'text':champion,'fallback':True}),
                 'source':'aramkit','native_key':key,'label_pt_BR':LABELS.get(key,key),
                 'release':state['release'],'snapshot_id':state['snapshot_id'],
-                'general_profiles':row['profiles'],'conditional_profiles':counts['profiles'],
+                'selection':selection,'general_profiles':selections[selection],'conditional_profiles':counts['profiles'],
                 'cards_with_conditional_profiles':counts['cards']})
         expected={r[0] for r in db.execute('SELECT DISTINCT entity_id FROM catalog WHERE entity_id LIKE "champion:game:%"')}
         actual={r['champion_id'] for r in paths}
@@ -76,11 +85,32 @@ def extract_registry(root,run):
         return {'schema_version':1,'data_run':run,'source':'aramkit',
             'data_manifest_sha256':compatibility.sha(directory/'manifest.json'),
             'paths':paths,'coverage':{'champions':len(actual),'paths':len(paths),
+                'unfiltered_fallback_paths':fallbacks,'fallback_min_pick_rate':FALLBACK_MIN_PICK_RATE,
                 'path_count_distribution':dict(Counter(Counter(p['champion_id'] for p in paths).values())),
                 'native_keys':dict(Counter(p['native_key'] for p in paths)),
                 'conditional_paths_not_exposed_without_general_path':len(set(conditional)-{(p['champion_id'],p['native_key']) for p in paths})},
-            'note':'Only source-published general filtered paths are selectable. Conditional-only labels are not invented as general paths. No item-set export is performed.'}
+            'note':'Source-published general paths only: filtered first; an archetype absent from filtered uses its unfiltered (raw data, may include augment-linked items) profiles when at least 1% of games pick it. Conditional-only labels are not invented as general paths. No item-set export is performed.'}
     finally:db.close()
+
+
+def general_path_selection(selections,raw_pick_rate):
+    """Since ARAMKit 16.23, "filtered" drops whole archetypes whose items it marks as
+    augment-linked. Those raw-data paths stay selectable when at least 1% of games pick them."""
+    if 'filtered' in selections:return 'filtered'
+    if 'unfiltered' in selections and (raw_pick_rate or 0)>=FALLBACK_MIN_PICK_RATE:return 'unfiltered'
+    return None
+
+
+def general_path_popularity(db):
+    """Published ARAMKit path pick rate per (champion, archetype, selection)."""
+    result={}
+    for row in db.execute('SELECT o.champion_id,o.context_json,o.metrics_json FROM observations o JOIN snapshots s ON s.id=o.snapshot_id '
+                          'WHERE s.source="aramkit" AND o.scope="champion_build"'):
+        context=json.loads(row['context_json'])
+        value=json.loads(row['metrics_json']).get('pick_rate',{}).get('value')
+        if context.get('selection') in ('filtered','unfiltered') and type(value) in (int,float) and 0<=value<=1:
+            result[row['champion_id'],context.get('archetype'),context['selection']]=value
+    return result
 
 
 def decode_profile(row,lookup):

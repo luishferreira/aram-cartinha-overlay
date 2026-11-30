@@ -37,6 +37,8 @@ Há 47 identidades próprias do arammayhem.com sem correspondência confirmada n
 - Código: 296 testes, 294 passaram e dois foram ignorados; nenhuma falha. Nomes das seis cartas novas conferidos nos dois idiomas e em quatro ofertas sintéticas. Isso não substitui uma captura real por OCR.
 - A fórmula do Keitinha Score permanece igual e usa os novos dados em execução.
 
+Correção de 30/11/2026: o escopo `filtered` do ARAMKit 16.23 exclui builds com itens vinculados a cartas, o que derrubou o registro de 433 para 324 caminhos. A reserva `unfiltered` (pelo menos 1% das partidas) recupera 72 caminhos: registro com 396 caminhos, arsenais `bb728a76f9e9cbe495c86f34` com 449 conjuntos e runtime `9ebd0fedaf2723c33c33268f`, que também leva os itens vinculados às cartas e os grupos de build AD · AP · Tanque. Detalhes em [arsenais](static-item-sets.md) e [painéis](live-source-panels.md).
+
 O diário detalhado, os comprovantes de revisão e os ponteiros anteriores ficam em `data/patches/26.23/`. As gerações anteriores e os arquivos brutos continuam disponíveis. A etapa `ingame_smoke` foi registrada em 29/11/2026 a partir do teste em partida relatado pelo usuário, sem logs anexados ao recibo.
 
 O protótipo histórico de compatibilidade `0.3.0` continua ligado à pesquisa 26.21. Seu carregador resolve catálogos antigos pelo arquivo bruto e manifesto originais, com hashes verificados; ele não passa a validar interações no 26.23. Regressões que citam números exatos do 26.21 usam explicitamente o pacote histórico. Testes do pacote atual conferem cobertura, proveniência e equivalência, sem exigir uma quantidade fixa de builds entre patches.

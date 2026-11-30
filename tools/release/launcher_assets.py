@@ -57,6 +57,68 @@ def collect_spells(root,version):
     return {'version':version,'spells':len(spells)}
 
 
+def linked_item_ids(root):
+    """Items the overlay can show next to a card: raw-data ARAMKit links above the sample floor."""
+    import sqlite3
+    from tools.live.source_cards import LINKED_MIN_SAMPLE, linked_variant
+    run=json.loads((root/'data/pipeline/current.json').read_text('utf8'))['run']
+    if not re.fullmatch(r'[0-9a-f]{24}',run):raise ValueError('Invalid data run')
+    path=root/'data/pipeline/runs'/run/'mayhem.sqlite3'
+    db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)
+    try:
+        ids=set()
+        for entity,context,metrics in db.execute('SELECT entity_id,context_json,metrics_json FROM observations '
+                                                 'WHERE scope="champion_augment_item"'):
+            sample=json.loads(metrics).get('sample_count',{}).get('value')
+            if linked_variant(json.loads(context)) and sample is not None and sample>=LINKED_MIN_SAMPLE:
+                ids.add(int(entity.rsplit(':',1)[1]))
+        return sorted(ids)
+    finally:db.close()
+
+
+def collect_items(root,version):
+    """Add official item icons and pt-BR names for the card-linked items to the pinned assets."""
+    from PIL import Image
+    if not re.fullmatch(r'\d+\.\d+\.\d+',version):raise ValueError('Invalid asset version')
+    folder=root/'research/launcher-assets'/version
+    pointer=json.loads((folder.parent/'current.json').read_text('utf8'))
+    raw_manifest=(folder/'manifest.json').read_bytes()
+    if pointer['version']!=version or sha(raw_manifest)!=pointer['manifest_sha256']:
+        raise ValueError('Launcher asset manifest changed')
+    manifest=json.loads(raw_manifest)
+    def fetch(url):
+        request=urllib.request.Request(url,headers={'User-Agent':'AramCartinhaOverlay asset collector'})
+        with urllib.request.urlopen(request,timeout=25) as response:
+            if not response.url.startswith('https://ddragon.leagueoflegends.com/'):
+                raise ValueError('Unexpected Riot asset redirect')
+            data=response.read(4*1024*1024+1)
+            if len(data)>4*1024*1024:raise ValueError('Riot asset exceeds size limit')
+            return data
+    url=f'https://ddragon.leagueoflegends.com/cdn/{version}/data/pt_BR/item.json'
+    raw=fetch(url);catalog=json.loads(raw)['data']
+    wanted=linked_item_ids(root);missing=[i for i in wanted if str(i) not in catalog]
+    if missing:raise ValueError(f'Items absent from Riot {version}: {missing}')
+    items={}
+    for ident in wanted:
+        entry=catalog[str(ident)];name=entry['image']['full']
+        if not re.fullmatch(r'\d+\.png',name):raise ValueError('Invalid item filename')
+        image_url=f'https://ddragon.leagueoflegends.com/cdn/{version}/img/item/{name}'
+        path=folder/f'item-{ident}.png'
+        data=path.read_bytes() if path.exists() else fetch(image_url)
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format!='PNG' or image.width!=image.height or not 32<=image.width<=128:
+                raise ValueError('Unexpected Riot item icon')
+            image.verify()
+        path.write_bytes(data)
+        items[str(ident)]={'name':entry['name'],'file':path.name,'url':image_url,'sha256':sha(data),'bytes':len(data)}
+    (folder/'item.json').write_bytes(raw)
+    manifest.update(items=items,items_source_url=url,items_source_sha256=sha(raw))
+    encoded=encode(manifest)
+    (folder/'manifest.json').write_bytes(encoded)
+    (folder.parent/'current.json').write_bytes(encode({'version':version,'manifest_sha256':sha(encoded)}))
+    return {'version':version,'items':len(items)}
+
+
 def collect(root,version):
     from PIL import Image
     if not re.fullmatch(r'\d+\.\d+\.\d+',version):raise ValueError('Invalid asset version')
@@ -120,6 +182,11 @@ def archive(root,destination):
             data=(folder/entry['file']).read_bytes()
             if sha(data)!=entry['sha256']:raise ValueError('Spell icon changed: '+ident)
             entries[entry['file']]=data
+        for ident,entry in sorted(manifest.get('items',{}).items(),key=lambda item:int(item[0])):
+            if entry['file']!=f'item-{int(ident)}.png':raise ValueError('Invalid item icon path')
+            data=(folder/entry['file']).read_bytes()
+            if sha(data)!=entry['sha256']:raise ValueError('Item icon changed: '+ident)
+            entries[entry['file']]=data
         for name,data in entries.items():
             info=zipfile.ZipInfo(name,date_time=(1980,1,1,0,0,0));info.external_attr=0o644<<16
             zipped.writestr(info,data)
@@ -136,6 +203,7 @@ def verify_archive(root,path):
         if zipped.read('manifest.json')!=raw:raise ValueError('Bundled portrait origins differ')
         expected={'manifest.json'}|{f'{ident}.png' for ident in manifest['portraits']}
         expected|={f'spell-{int(ident)}.png' for ident in manifest.get('spells',{})}
+        expected|={f'item-{int(ident)}.png' for ident in manifest.get('items',{})}
         if len(zipped.namelist())!=len(expected) or set(zipped.namelist())!=expected:
             raise ValueError('Incomplete portrait archive')
         for ident,entry in manifest['portraits'].items():
@@ -144,10 +212,14 @@ def verify_archive(root,path):
         for ident,entry in manifest.get('spells',{}).items():
             if sha(zipped.read(f'spell-{int(ident)}.png'))!=entry['sha256']:
                 raise ValueError('Bundled spell changed: '+ident)
+        for ident,entry in manifest.get('items',{}).items():
+            if sha(zipped.read(f'item-{int(ident)}.png'))!=entry['sha256']:
+                raise ValueError('Bundled item icon changed: '+ident)
     return len(manifest['portraits'])
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('command',choices=['collect','spells']);parser.add_argument('--version',required=True)
+    parser=argparse.ArgumentParser();parser.add_argument('command',choices=['collect','spells','items']);parser.add_argument('--version',required=True)
     args=parser.parse_args()
-    print(json.dumps((collect_spells if args.command=='spells' else collect)(app_root(),args.version)))
+    commands={'collect':collect,'spells':collect_spells,'items':collect_items}
+    print(json.dumps(commands[args.command](app_root(),args.version)))

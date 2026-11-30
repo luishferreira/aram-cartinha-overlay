@@ -179,21 +179,25 @@ class StaticItemSetTests(unittest.TestCase):
             self.importer.sync(self.client,11)
         self.assertEqual(self.client.puts,0)
 
-    def test_order_uses_path_popularity_with_zero_before_unknown_and_ignores_other_selection(self):
+    def test_order_prefers_raw_popularity_then_filtered_with_zero_before_unknown(self):
         values = copy.deepcopy([s for s in self.bundle['itemSets'] if s['associatedChampions']==[11]][:4])
         evidence = {s['uid']:{'path_id':'source:path:'+key}
                     for s,key in zip(values,('rare','common','zero','unknown'))}
         rows = []
-        for key,pop,selection,wr in [('rare',.1,'filtered',.9),('common',.6,'filtered',.4),
-                                     ('zero',0,'filtered',.5),('unknown',1,'unfiltered',1)]:
+        # Raw data covers every game, so it decides; filtered only fills a missing raw value.
+        for key,pop,selection,wr in [('rare',.1,'filtered',.9),('rare',.7,'unfiltered',.2),
+                                     ('common',.6,'filtered',.4),('zero',0,'unfiltered',.5),
+                                     ('unknown',1,'single_augment',1)]:
             rows.append({'champion_id':'champion:game:11',
                 'context_json':json.dumps({'archetype':key,'selection':selection}),
                 'metrics_json':json.dumps({'pick_rate':{'value':pop},'win_rate':{'value':wr}}),
                 'patch':'test','artifact':'source','selector':key})
         ordered = order_sets_by_popularity(values,evidence,SimpleNamespace(execute=lambda sql:rows))
         self.assertEqual([evidence[s['uid']]['path_id'].rsplit(':',1)[1] for s in ordered],
-                         ['common','rare','zero','unknown'])
+                         ['rare','common','zero','unknown'])
         self.assertEqual([s['sortrank'] for s in ordered],[0,1,2,3])
+        self.assertEqual(evidence[ordered[0]['uid']]['ordering']['reference']['selection'],'unfiltered')
+        self.assertEqual(evidence[ordered[1]['uid']]['ordering']['reference']['selection'],'filtered')
         self.assertEqual(evidence[ordered[2]['uid']]['ordering']['reference']['pick_rate'],0)
         self.assertIsNone(evidence[ordered[3]['uid']]['ordering']['reference'])
 
