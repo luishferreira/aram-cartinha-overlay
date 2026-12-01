@@ -78,7 +78,7 @@ class LightCaptureTests(unittest.TestCase):
         # Synthetic map-like colour: neither the offer panel nor the dark scoreboard.
         quiet = Image.new('RGB', (1920, 1080), (120, 110, 95))
         self.assertEqual((panel_state(quiet), scoreboard_visible(quiet)), ('absent', False))
-        with patch('tools.live.visual_collector.ImageGrab.grab', return_value=probe(quiet)) as grab:
+        with patch('tools.live.visual_collector.ImageGrab.grab', return_value=probe(quiet)) as grab,                 patch('tools.live.visual_collector.BACKGROUND_INTERVAL', .05):
             started = time.monotonic()
             self.assertFalse(collector.needs_full(started))
             self.assertTrue(collector.light_frame(collector.app.host.foreground_game(), started))
@@ -107,6 +107,20 @@ class LightCaptureTests(unittest.TestCase):
             self.assertTrue(collector.light_frame(collector.app.host.foreground_game(), started))
         self.assertLess(time.monotonic()-started, .3)
         self.assertEqual(grab.call_count, 1)
+
+    def test_level_up_shortens_the_probe_interval_for_a_while(self):
+        from tools.live import visual_collector as module
+        collector = self.collector()
+        self.assertEqual(collector.probe_interval(100), module.BACKGROUND_INTERVAL)
+        collector.note_level({'activePlayer':{'level':3}}, 100)
+        self.assertEqual(collector.probe_interval(100+module.LEVEL_BURST-1), module.LIGHT_INTERVAL)
+        self.assertEqual(collector.probe_interval(100+module.LEVEL_BURST+1), module.BACKGROUND_INTERVAL)
+        collector.note_level({'activePlayer':{'level':3}}, 200)
+        self.assertEqual(collector.probe_interval(201), module.BACKGROUND_INTERVAL)
+        collector.note_level({'activePlayer':{'level':4}}, 200)
+        self.assertEqual(collector.probe_interval(201), module.LIGHT_INTERVAL)
+        collector.note_level({}, 300)
+        self.assertEqual(collector.probe_interval(301), module.BACKGROUND_INTERVAL)
 
     def test_visible_card_tags_or_an_armed_animation_keep_full_frames(self):
         collector = self.collector()

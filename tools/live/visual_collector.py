@@ -17,10 +17,15 @@ from tools.live.card_tags import CardTags
 from tools.live.ocr_session import OcrSession
 
 
-# Each screen grab synchronises with the game's GPU frame (~100 ms in a match, regardless of
-# area) and costs in-game FPS. Outside an offer or the TAB scoreboard only a small probe is
-# grabbed twice a second; TAB itself is read from the key state, without a grab.
+# Each screen grab makes the compositor produce a frame for the copy (~100 ms in a match,
+# regardless of area), costing in-game FPS. Outside an offer only a small probe is grabbed:
+# every 2 s normally, twice a second for 20 s after a level-up (when offers appear, read from
+# the local game API). TAB is read from the key state; scoreboard-only frames are capped at 3/s.
+BACKGROUND_INTERVAL = 2.0
 LIGHT_INTERVAL = .5
+LEVEL_BURST = 20.0
+SCOREBOARD_PERIOD = 1/3
+OFFER_PERIOD = 1/30
 KEY_POLL = .05
 FULL_HOLD = 2.5
 
@@ -30,6 +35,8 @@ class VisualCollector:
         self.app = app
         self.full_until = 0
         self.probe_count = 0
+        self.burst_until = 0
+        self.level = None
         self.latest = None
         self.sequence = 0
         self.key = None
@@ -171,13 +178,26 @@ class VisualCollector:
                     self.buffer.append((now, image.crop((420,170,1500,770)).resize((540,300))))
                     self.sample_count += 1
                     self.log_rate(now)
+                    offer_active = panel != "absent" or self.detector.baseline is not None or self.tags.panel
+                period = OFFER_PERIOD if offer_active else SCOREBOARD_PERIOD
             except Exception as error:
                 label = (type(error).__name__, str(error))
                 if label != self.last_error:
                     self.app.log("visual_error", error_type=label[0], detail=label[1])
                     self.last_error = label
                 self.app.stop.wait(.5)
-            self.app.stop.wait(max(0, 1/30-(time.monotonic()-began)))
+                period = OFFER_PERIOD
+            self.app.stop.wait(max(0, period-(time.monotonic()-began)))
+
+    def probe_interval(self, now):
+        return LIGHT_INTERVAL if now < self.burst_until else BACKGROUND_INTERVAL
+
+    def note_level(self, payload, now):
+        """A level change (or the first reading of a match) is when an offer may appear."""
+        level = ((payload or {}).get("activePlayer") or {}).get("level")
+        if level is not None and level != self.level:
+            self.level = level
+            self.burst_until = now+LEVEL_BURST
 
     def needs_full(self, now):
         """Full frames while an offer, selection animation, card tags or the scoreboard may be on screen."""
@@ -210,11 +230,12 @@ class VisualCollector:
             self.last_panel = panel
             self.probe_count += 1
         self.log_rate(now)
-        # Wait for the next probe, but react to TAB within KEY_POLL.
-        while not self.app.stop.is_set() and time.monotonic()-began < LIGHT_INTERVAL:
+        # Wait for the next probe, but react to TAB or a level-up within KEY_POLL.
+        # The interval is re-read each poll, so a level-up during a 2 s wait shortens it.
+        while not self.app.stop.is_set() and time.monotonic()-began < self.probe_interval(time.monotonic()):
             if self.app.host.tab_pressed():
                 break
-            self.app.stop.wait(min(KEY_POLL, max(0, LIGHT_INTERVAL-(time.monotonic()-began))))
+            self.app.stop.wait(KEY_POLL)
         return True
 
     def log_rate(self, now):
@@ -309,12 +330,18 @@ class VisualCollector:
             try:
                 with self.app.lock:
                     frame = self.latest
-                if frame is None or frame[1] == last_sequence:
+                if frame is None:
+                    self.app.stop.wait(.15)
+                    continue
+                # Probes can be 2 s apart: refresh the API (champion, items, level) every second anyway.
+                fresh = frame[1] != last_sequence
+                api_due = time.monotonic()-self.api_at >= 1
+                if not fresh and not api_due:
                     self.app.stop.wait(.15)
                     continue
                 key, sequence, sampled_at, image, panel, tab, cursor = frame
                 last_sequence = sequence
-                if time.monotonic()-self.api_at >= 1:
+                if api_due:
                     try:
                         fresh_payload = fetch_local()
                     except Exception:
@@ -335,6 +362,9 @@ class VisualCollector:
                         active = payload.get("activePlayer") or {}
                         names = [active.get("riotIdGameName"), active.get("summonerName"), player_identity(active)]
                         self.player_names = {normalized(n.split("#")[0]) for n in names if n}
+                        self.note_level(payload, time.monotonic())
+                if not fresh:
+                    continue
                 if payload and payload.get("gameData", {}).get("gameMode") not in (None,"KIWI"):
                     self.app.stop.wait(.5)
                     continue
