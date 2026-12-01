@@ -272,7 +272,9 @@ class DebugApp:
             tag = tags[slot]
             visible = enabled and (game is not None or self.args.demo) and tag is not None
             if visible and not self.args.demo:
-                visible = now-tag.get("observed_at",0) <= 4
+                # CardTags already drops labels when the panel closes or a card changes; this is
+                # only a safety net, long enough that a slow re-read never hides a valid label.
+                visible = now-tag.get("observed_at",0) <= 20
             if not visible:
                 self.compact.hide_slot(slot)
                 self.tag_drawn[slot] = None

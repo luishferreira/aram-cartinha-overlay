@@ -4,6 +4,10 @@ import time
 from tools.live.visual_evidence import descriptor
 
 CENTERS = (592, 960, 1328)
+# A label stays as the fallback while the card is re-read: hover highlights, animations and
+# single misclassified frames used to hide it until the next OCR, making the overlay blink.
+PANEL_HOLD = .6        # The panel must look closed this long before every label is removed.
+MISMATCH_HOLD = 2.0    # A changed card face without an OCR confirmation is dropped after this.
 
 
 def features(image, slot):
@@ -25,21 +29,37 @@ class CardTags:
         self.starts = [0.0]*3
         self.panel = False
         self.last_present = 0
+        self.mismatch_since = [None]*3
+
+    def clear(self, slot, now):
+        self.tags[slot] = self.references[slot] = None
+        self.mismatch_since[slot] = None
+        self.generations[slot] += 1
+        self.starts[slot] = now
 
     def frame(self, image, panel, now):
-        # A single rerolled card can make the global panel classifier uncertain.
-        # Keep unaffected positions only while their own title/icon still match.
+        # A reroll can make the global panel classifier uncertain for a moment, and a hovered
+        # card looks different from its OCR frame. Neither removes a label at once: a new OCR
+        # reading replaces it (publish), and only a lasting change or a closed panel drops it.
         if panel == "present":
             self.last_present = now
-        grace = .6 if panel == "unknown" else .12
-        visible = panel == "present" or (self.panel and now-self.last_present <= grace)
+        visible = panel == "present" or (self.panel and now-self.last_present <= PANEL_HOLD)
         if visible and not self.panel:
             self.starts = [now]*3
         for slot in range(3):
-            if self.tags[slot] is not None and (not visible or not compatible(self.references[slot],features(image,slot))):
-                self.tags[slot] = self.references[slot] = None
-                self.generations[slot] += 1
-                self.starts[slot] = now
+            if self.tags[slot] is None:
+                continue
+            if not visible:
+                self.clear(slot, now)
+            elif compatible(self.references[slot], features(image, slot)):
+                self.mismatch_since[slot] = None
+                self.tags[slot]["pending"] = False
+            else:
+                if self.mismatch_since[slot] is None:
+                    self.mismatch_since[slot] = now
+                self.tags[slot]["pending"] = True
+                if now-self.mismatch_since[slot] >= MISMATCH_HOLD:
+                    self.clear(slot, now)
         self.panel = visible
 
     def publish(self, reading, source_image, sampled_at, current_image, panel, now=None):
@@ -63,5 +83,7 @@ class CardTags:
                                    "sampled_at":sampled_at}
                 published.append(dict(self.tags[slot]))
             self.tags[slot]["observed_at"] = now
+            self.tags[slot]["pending"] = False
             self.references[slot] = ref
+            self.mismatch_since[slot] = None
         return published

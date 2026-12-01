@@ -2,11 +2,18 @@ import copy
 from pathlib import Path
 import unittest
 
-from tools.live.card_tags import CardTags
-from PIL import Image, ImageDraw
+from tools.live.card_tags import CardTags, MISMATCH_HOLD, PANEL_HOLD
+from PIL import Image, ImageDraw, ImageOps
 
 ROOT=Path(__file__).resolve().parents[1]
 CARDS=[{"id":i,"catalog_name":str(i),"slot":s} for s,i in enumerate((1072,1373,1996))]
+
+
+def changed_face(image, box=(437,235,747,478)):
+    """Synthetic: a different but textured card face (inverted), unlike an all-black block."""
+    image=image.copy()
+    image.paste(ImageOps.invert(image.crop(box)),box[:2])
+    return image
 
 
 class CardTagTests(unittest.TestCase):
@@ -22,17 +29,49 @@ class CardTagTests(unittest.TestCase):
         self.assertEqual(tags.tags[1]["panel_seen_at"],10)
         self.assertEqual(tags.tags[1]["detected_at"],10.8)
 
-    def test_reroll_invalidates_changed_slot_and_rejects_old_ocr(self):
+    def test_changed_card_keeps_label_as_fallback_then_drops_it_without_confirmation(self):
         tags=CardTags();tags.frame(self.image,"present",10)
         reading={"status":"observed","cards":CARDS}
         tags.publish(reading,self.image,10.1,self.image,"present",now=10.8)
         changed=self.image.copy()
         ImageDraw.Draw(changed).rectangle((437,400,747,478),fill="black")
         tags.frame(changed,"present",11)
-        self.assertIsNone(tags.tags[0])
-        self.assertEqual(tags.tags[1]["id"],1373)
+        # A hover highlight or one odd frame no longer hides the label (no blinking).
+        self.assertEqual(tags.tags[0]["id"],1072)
+        self.assertTrue(tags.tags[0]["pending"])
+        generation=tags.generations[0]
+        # OCR from before the change is still rejected.
         tags.publish(reading,self.image,10.9,changed,"present",now=11.5)
+        self.assertTrue(tags.tags[0]["pending"])
+        tags.frame(changed,"present",11+MISMATCH_HOLD-.1)
+        self.assertEqual(tags.tags[0]["id"],1072)
+        tags.frame(changed,"present",11+MISMATCH_HOLD)
         self.assertIsNone(tags.tags[0])
+        self.assertEqual(tags.generations[0],generation+1)
+        self.assertEqual(tags.tags[1]["id"],1373)
+
+    def test_reroll_read_by_ocr_replaces_the_label_at_once(self):
+        tags=CardTags();tags.frame(self.image,"present",10)
+        tags.publish({"status":"observed","cards":CARDS},self.image,10.1,self.image,"present",now=10.2)
+        changed=changed_face(self.image)
+        tags.frame(changed,"present",10.5)
+        rerolled=[{"id":2009,"catalog_name":"2009","slot":0}]
+        published=tags.publish({"status":"unobserved","recognized_slots":rerolled},changed,10.6,changed,"present",now=10.9)
+        self.assertEqual([c["id"] for c in published],[2009])
+        self.assertEqual(tags.tags[0]["id"],2009)
+        self.assertFalse(tags.tags[0]["pending"])
+
+    def test_same_card_confirmed_after_hover_stops_being_pending(self):
+        tags=CardTags();tags.frame(self.image,"present",10)
+        reading={"status":"observed","cards":CARDS}
+        tags.publish(reading,self.image,10,self.image,"present",now=10.1)
+        hovered=changed_face(self.image)
+        tags.frame(hovered,"present",10.2)
+        self.assertTrue(tags.tags[0]["pending"])
+        self.assertEqual(tags.publish(reading,hovered,10.3,hovered,"present",now=10.5),[])
+        self.assertFalse(tags.tags[0]["pending"])
+        tags.frame(hovered,"present",10.2+MISMATCH_HOLD+1)
+        self.assertEqual(tags.tags[0]["id"],1072)
 
     def test_panel_closure_and_old_frames_never_show_labels(self):
         tags=CardTags();tags.frame(self.image,"present",10)
@@ -59,11 +98,20 @@ class CardTagTests(unittest.TestCase):
         ImageDraw.Draw(changed).rectangle((805,235,1115,478),fill="black")
         tags.frame(changed,"unknown",10.12)
         tags.frame(changed,"absent",10.15)
-        self.assertIsNone(tags.tags[1])
-        self.assertEqual(tags.tags[0]["id"],1072)
-        self.assertEqual(tags.tags[2]["id"],1996)
+        # A brief misclassified panel and a changing card keep every label on screen.
+        self.assertEqual([t["id"] for t in tags.tags],[1072,1373,1996])
+        self.assertTrue(tags.tags[1]["pending"])
         tags.frame(changed,"unknown",10.3)
         self.assertEqual(tags.tags[2]["id"],1996)
+
+    def test_closed_panel_drops_labels_after_the_hold(self):
+        tags=CardTags();tags.frame(self.image,"present",10)
+        tags.publish({"status":"observed","cards":CARDS},self.image,10,self.image,"present",now=10.1)
+        tags.frame(self.image,"absent",10+PANEL_HOLD-.05)
+        self.assertEqual(tags.tags[0]["id"],1072)
+        tags.frame(self.image,"absent",10+PANEL_HOLD+.05)
+        self.assertEqual(tags.tags,[None,None,None])
+        self.assertFalse(tags.panel)
 
 
 if __name__ == "__main__":
