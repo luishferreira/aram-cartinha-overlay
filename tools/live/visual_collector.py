@@ -9,7 +9,7 @@ from tools.live.probe import capture, fetch_local, identify_champion, player_ide
 from tools.live.offer_reader import read_offer
 from tools.live.session_history import load_history, process_key
 from tools.live.common import normalized
-from tools.live.visual_evidence import (AnimationDetector, EvidenceLedger, IconBank, descriptor,
+from tools.live.visual_evidence import (AnimationDetector, EvidenceLedger, IconBank, PROBE_BOX, descriptor,
                                       panel_state, scoreboard_visible, self_tab_cells, tooltip_card)
 from PIL import ImageGrab
 import numpy as np
@@ -17,9 +17,19 @@ from tools.live.card_tags import CardTags
 from tools.live.ocr_session import OcrSession
 
 
+# Each screen grab synchronises with the game's GPU frame (~100 ms in a match, regardless of
+# area) and costs in-game FPS. Outside an offer or the TAB scoreboard only a small probe is
+# grabbed twice a second; TAB itself is read from the key state, without a grab.
+LIGHT_INTERVAL = .5
+KEY_POLL = .05
+FULL_HOLD = 2.5
+
+
 class VisualCollector:
     def __init__(self, app):
         self.app = app
+        self.full_until = 0
+        self.probe_count = 0
         self.latest = None
         self.sequence = 0
         self.key = None
@@ -120,6 +130,10 @@ class VisualCollector:
                         self.app.offer_tags = [None]*3
                     self.app.stop.wait(.15)
                     continue
+                if self.app.host.tab_pressed():
+                    self.full_until = began+FULL_HOLD
+                if not self.needs_full(began) and self.light_frame(game, began):
+                    continue
                 image = ImageGrab.grab(bbox=(game["x"], game["y"], game["x"]+1920, game["y"]+1080), all_screens=True)
                 after = self.app.host.foreground_game()
                 if not after or process_key(after) != process_key(game):
@@ -127,6 +141,8 @@ class VisualCollector:
                 now = time.monotonic()
                 panel = panel_state(image)
                 tab = panel != "present" and scoreboard_visible(image)
+                if panel != "absent" or tab:
+                    self.full_until = now+FULL_HOLD
                 cursor = self.app.host.cursor_position(game)
                 with self.app.lock:
                     self.bind(game)
@@ -154,9 +170,7 @@ class VisualCollector:
                     self.last_panel = panel
                     self.buffer.append((now, image.crop((420,170,1500,770)).resize((540,300))))
                     self.sample_count += 1
-                    if now-self.rate_at >= 10:
-                        self.app.log("capture_rate", fps=round(self.sample_count/(now-self.rate_at),1), target=30)
-                        self.sample_count, self.rate_at = 0, now
+                    self.log_rate(now)
             except Exception as error:
                 label = (type(error).__name__, str(error))
                 if label != self.last_error:
@@ -164,6 +178,51 @@ class VisualCollector:
                     self.last_error = label
                 self.app.stop.wait(.5)
             self.app.stop.wait(max(0, 1/30-(time.monotonic()-began)))
+
+    def needs_full(self, now):
+        """Full frames while an offer, selection animation, card tags or the scoreboard may be on screen."""
+        return (now < self.full_until or self.detector.baseline is not None or self.tags.panel
+                or any(self.app.offer_tags))
+
+    def light_frame(self, game, began):
+        """Probe-only iteration. False means the probe saw something that needs a full frame now."""
+        left, top, right, bottom = PROBE_BOX
+        probe = ImageGrab.grab(bbox=(game["x"]+left, game["y"]+top, game["x"]+right, game["y"]+bottom),
+                               all_screens=True)
+        after = self.app.host.foreground_game()
+        if not after or process_key(after) != process_key(game):
+            return True
+        panel = panel_state(probe, PROBE_BOX[:2])
+        if panel != "absent" or scoreboard_visible(probe, PROBE_BOX[:2]):
+            self.full_until = time.monotonic()+FULL_HOLD
+            return False
+        now = time.monotonic()
+        with self.app.lock:
+            self.bind(game)
+            self.sequence += 1
+            # No image: the OCR worker only reads frames with an offer or the scoreboard.
+            self.latest = (self.key, self.sequence, now, None, panel, False, None)
+            self.app.tracker.visible = panel
+            if now-self.offer_started > .4:
+                self.app.tracker.offer = None
+            self.cells_at = 0
+            self.icon_votes.clear()
+            self.last_panel = panel
+            self.probe_count += 1
+        self.log_rate(now)
+        # Wait for the next probe, but react to TAB within KEY_POLL.
+        while not self.app.stop.is_set() and time.monotonic()-began < LIGHT_INTERVAL:
+            if self.app.host.tab_pressed():
+                break
+            self.app.stop.wait(min(KEY_POLL, max(0, LIGHT_INTERVAL-(time.monotonic()-began))))
+        return True
+
+    def log_rate(self, now):
+        if now-self.rate_at >= 10:
+            elapsed = now-self.rate_at
+            self.app.log("capture_rate", fps=round(self.sample_count/elapsed,1), target=30,
+                         probe_fps=round(self.probe_count/elapsed,1), probe_target=round(1/LIGHT_INTERVAL,1))
+            self.sample_count, self.probe_count, self.rate_at = 0, 0, now
 
     def update_offer_context(self, image, now):
         if not self.reference:

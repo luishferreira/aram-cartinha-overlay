@@ -13,24 +13,39 @@ from PIL import Image
 from tools.live.common import normalized
 
 
-def panel_state(image):
-    if image.size != (1920, 1080):
+# Every pixel panel_state/scoreboard_visible read lies inside this 1080p rectangle, so a
+# cheap partial capture can tell when a full frame is needed (left, top, right, bottom).
+PROBE_BOX = (440, 260, 1401, 651)
+
+
+def calibrated(image, origin):
+    if origin is None:
+        return image.size == (1920, 1080)
+    return image.size == (PROBE_BOX[2]-PROBE_BOX[0], PROBE_BOX[3]-PROBE_BOX[1]) and tuple(origin) == PROBE_BOX[:2]
+
+
+def panel_state(image, origin=None):
+    """origin=None: full 1080p frame; origin=PROBE_BOX[:2]: the probe rectangle only."""
+    if not calibrated(image, origin):
         return "uncalibrated"
     a = np.asarray(image)
-    dark = sum(bool(np.all(a[y, x, :3] < [45, 60, 65])) for x in (590, 960, 1328) for y in (400, 620))
-    top = sum(bool(np.all(a[260, x, :3] > [100, 85, 70])) for x in (440, 808, 1176))
+    ox, oy = origin or (0, 0)
+    px = lambda x, y: a[y-oy, x-ox, :3]
+    dark = sum(bool(np.all(px(x, y) < [45, 60, 65])) for x in (590, 960, 1328) for y in (400, 620))
+    top = sum(bool(np.all(px(x, 260) > [100, 85, 70])) for x in (440, 808, 1176))
     # Silver cards have dark grey lower borders; the old gold-oriented threshold
     # classified them as unknown and therefore rejected otherwise valid choices.
-    lower = sum(bool(np.all(a[y, x, :3] > [50, 50, 50])) for x in (440, 808, 1176) for y in (500, 650))
+    lower = sum(bool(np.all(px(x, y) > [50, 50, 50])) for x in (440, 808, 1176) for y in (500, 650))
     return "present" if dark >= 5 and top == 3 and lower >= 4 else "absent" if dark <= 2 or top == 0 else "unknown"
 
 
-def scoreboard_visible(image):
-    if image.size != (1920, 1080):
+def scoreboard_visible(image, origin=None):
+    if not calibrated(image, origin):
         return False
     # Native scoreboard background, not text from third-party overlays.
     a = np.asarray(image)
-    return sum(bool(np.all(a[y, x, :3] < [40, 65, 70]))
+    ox, oy = origin or (0, 0)
+    return sum(bool(np.all(a[y-oy, x-ox, :3] < [40, 65, 70]))
                for x in (600, 900, 1100, 1400) for y in (390, 465, 540, 615)) >= 14
 
 
