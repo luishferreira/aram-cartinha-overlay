@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.0-alpha.15"
+  #define AppVersion "0.1.0-alpha.16"
 #endif
 #ifndef AppSource
   #error AppSource is required
