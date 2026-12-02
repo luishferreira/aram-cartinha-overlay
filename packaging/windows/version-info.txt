@@ -4,9 +4,9 @@ VSVersionInfo(
   kids=[StringFileInfo([StringTable('041604B0',[
     StringStruct('CompanyName','Luis Henrique Ferreira'),
     StringStruct('FileDescription','Aram Cartinha Overlay'),
-    StringStruct('FileVersion','0.1.0.18'),
+    StringStruct('FileVersion','0.1.0.19'),
     StringStruct('InternalName','AramCartinhaOverlay'),
     StringStruct('OriginalFilename','AramCartinhaOverlay.exe'),
     StringStruct('ProductName','Aram Cartinha Overlay'),
-    StringStruct('ProductVersion','0.1.0-alpha.18')])]),
+    StringStruct('ProductVersion','0.1.0-alpha.19')])]),
     VarFileInfo([VarStruct('Translation',[1046,1200])])])
