@@ -11,12 +11,31 @@ from tools.live.source_cards import SourceReader, metric
 
 from tools.app_paths import app_root
 ROOT = app_root()
-VERSION = "static-item-sets-6"
+VERSION = "static-item-sets-7"
 NAMESPACE = uuid.UUID("2e701da9-4d06-478c-9443-a2fe6965c886")
-TITLE_PREFIX = "Keitinha · "
-LEGACY_TITLE_PREFIXES = ("Mayhem · ", "Mayhem - ")
+# Titles are "<campeão> · <caminho> · <popularidade>"; ownership is by UID, never by title.
+TITLE_PREFIX = ""
+LEGACY_TITLE_PREFIXES = ("Keitinha · ", "Mayhem · ", "Mayhem - ")
 LABELS = {"ad":"AD", "ap":"AP", "bruiser":"Lutador", "crit":"Crítico", "hybrid":"Híbrido",
           "lethality":"Letalidade", "on_hit":"On-hit", "tank":"Tanque", "utility":"Utilidade"}
+
+
+def popularity_text(pick_rate):
+    """Share of the champion's games on this path, as shown at the end of the shop title."""
+    percent = pick_rate*100
+    return "<1%" if 0 < percent < 1 else f"{round(percent)}%"
+
+
+def without_popularity(title):
+    parts = title.split(" · ")
+    if len(parts) > 1 and re.fullmatch(r"<?\d+%", parts[-1]):
+        parts = parts[:-1]
+    return " · ".join(parts)
+
+
+def path_label(title):
+    """Path name of a managed title, ignoring a trailing popularity such as '67%' or '<1%'."""
+    return without_popularity(title).split(" · ")[-1]
 
 
 def encode(value):
@@ -133,7 +152,7 @@ def build_set(champion, path, profiles, label, champion_options=()):
 
 def validate_set(value):
     uuid.UUID(value["uid"])
-    if not value["title"].startswith((TITLE_PREFIX, *LEGACY_TITLE_PREFIXES)) or not value["blocks"]:
+    if not isinstance(value["title"], str) or not value["title"].strip() or not value["blocks"]:
         raise ValueError("Invalid managed item set")
     if len(value["associatedChampions"]) != 1 or value["associatedChampions"][0] <= 0:
         raise ValueError("Invalid champion association")
@@ -190,6 +209,13 @@ def order_sets_by_popularity(sets, evidence, db):
         for rank, item_set in enumerate(sorted(group, key=key)):
             item_set['sortrank'] = rank
             evidence[item_set['uid']]['ordering']['sortrank'] = rank
+            # The shop menu shows only the title: append how often the champion plays this path.
+            ref = evidence[item_set['uid']]['ordering']['reference']
+            item_set['title'] = without_popularity(item_set['title'])
+            if ref:
+                text = popularity_text(ref['pick_rate'])
+                item_set['title'] = f"{item_set['title']} · {text}"
+                evidence[item_set['uid']]['ordering']['title_popularity'] = text
             ordered.append(item_set)
     return ordered
 

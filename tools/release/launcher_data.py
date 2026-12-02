@@ -2,12 +2,14 @@
 import hashlib
 import json
 
+from tools.items.static_sets import path_label
+
 
 def compile_launcher(root, db, bundle):
     champions = json.loads((root/'research/champion-snapshots/champion-catalog.json').read_text('utf8'))['champions']
     output = {str(c['id']):{**c,'sources':{},'summoners':{},'paths':[]} for c in champions}
     for item_set in bundle['itemSets']:
-        output[str(item_set['associatedChampions'][0])]['paths'].append(item_set['title'].rsplit(' · ',1)[-1])
+        output[str(item_set['associatedChampions'][0])]['paths'].append(path_label(item_set['title']))
     for row in db.execute('SELECT o.*,s.source FROM observations o JOIN snapshots s ON s.id=o.snapshot_id '
                           'WHERE o.entity_id LIKE "champion:game:%" AND o.scope="global" ORDER BY o.id'):
         if row['source'] not in ('aramkit','arammayhem'):

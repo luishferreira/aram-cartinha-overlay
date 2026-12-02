@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from tools.items.static_sets import ROOT, load_export, items, build_set, validate_set, order_sets_by_popularity
+from tools.items.static_sets import ROOT, load_export, items, build_set, validate_set, order_sets_by_popularity, popularity_text, path_label
 from tools.items.import_sets import Importer, merge_collection
 from tools.items.lcu import champion_context, Connection, LcuError
 from tools.items.watcher import ItemSetWatcher
@@ -136,8 +136,9 @@ class StaticItemSetTests(unittest.TestCase):
         self.assertEqual(self.client.puts,1)
         self.assertEqual(self.client.value["itemSets"][0],original)
         self.assertEqual(len(self.client.value["itemSets"]),6)
-        self.assertTrue(all(s['title'].startswith('Keitinha · ') for s in self.client.value['itemSets']
-                            if s['uid'] in self.importer.owned))
+        owned = [s['title'] for s in self.client.value['itemSets'] if s['uid'] in self.importer.owned]
+        # Legacy 'Keitinha · '/'Mayhem · ' titles are renamed in place: '<campeão> · <caminho>[ · NN%]'.
+        self.assertTrue(owned and all(t.startswith('Master Yi · ') for t in owned), owned)
         self.assertTrue(Path(result["backup"]).exists())
         self.assertFalse(self.importer.sync(self.client,11)["changed"])
         self.assertEqual(self.client.puts,1)
@@ -198,8 +199,24 @@ class StaticItemSetTests(unittest.TestCase):
         self.assertEqual([s['sortrank'] for s in ordered],[0,1,2,3])
         self.assertEqual(evidence[ordered[0]['uid']]['ordering']['reference']['selection'],'unfiltered')
         self.assertEqual(evidence[ordered[1]['uid']]['ordering']['reference']['selection'],'filtered')
+        # The shop menu shows only titles: measured paths end with their popularity.
+        self.assertTrue(ordered[0]['title'].endswith(' · 70%'))
+        self.assertTrue(ordered[1]['title'].endswith(' · 60%'))
+        self.assertTrue(ordered[2]['title'].endswith(' · 0%'))
+        # A path without a measure has no number, even if its title had one before.
+        self.assertNotRegex(ordered[3]['title'], r'\d%$')
+        self.assertEqual(path_label(ordered[3]['title']), path_label(ordered[3]['title']+' · 9%'))
+        again = order_sets_by_popularity(copy.deepcopy(ordered),evidence,SimpleNamespace(execute=lambda sql:rows))
+        self.assertEqual([s['title'] for s in again],[s['title'] for s in ordered])
         self.assertEqual(evidence[ordered[2]['uid']]['ordering']['reference']['pick_rate'],0)
         self.assertIsNone(evidence[ordered[3]['uid']]['ordering']['reference'])
+
+    def test_popularity_text_and_path_label(self):
+        self.assertEqual([popularity_text(v) for v in (.6708, .1586, .0165, .004, 0)],
+                         ['67%', '16%', '2%', '<1%', '0%'])
+        self.assertEqual(path_label('Ambessa · Lutador · 67%'), 'Lutador')
+        self.assertEqual(path_label('Ambessa · Crítico · <1%'), 'Crítico')
+        self.assertEqual(path_label('Keitinha · Ambessa · AD'), 'AD')
 
     def test_changed_sort_order_is_reimported_without_duplicate_sets_or_foreign_edits(self):
         self.client.value['itemSets'][0]['sortrank']=12

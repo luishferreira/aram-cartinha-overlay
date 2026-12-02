@@ -3,7 +3,7 @@ import json
 import unittest
 import uuid
 
-from tools.items.static_sets import ROOT, NAMESPACE, load_export
+from tools.items.static_sets import ROOT, NAMESPACE, load_export, path_label
 from tools.items.comparison_sets import identity, coalesce_options, STARTING_POTIONS
 
 
@@ -41,7 +41,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_editorial_choice_remains_a_separate_native_block(self):
         value = next(s for s in self.bundle['itemSets'] if s['associatedChampions']==[21]
-                     and s['title'].endswith('Letalidade'))
+                     and path_label(s['title'])=='Letalidade')
         blocks = value['blocks']
         evidence = self.evidence[value['uid']]['block_evidence']
         choice_index = next(i for i,e in enumerate(evidence) if e.get('choice_group'))
@@ -64,7 +64,7 @@ class ComparisonTests(unittest.TestCase):
                     signatures.append(tuple((i['id'],i['count']) for i in block['items']))
             self.assertEqual(len(signatures),len(set(signatures)))
         ahri = next(s for s in self.bundle['itemSets'] if s['associatedChampions']==[103]
-                    and s['title'].endswith(' AP'))
+                    and path_label(s['title'])=='AP')
         evidence = self.evidence[ahri['uid']]['block_evidence']
         self.assertEqual(sum(e.get('option_group')=='core' for e in evidence),4)
         self.assertEqual(sum(e.get('option_group')=='starting' for e in evidence),2)
@@ -81,7 +81,7 @@ class ComparisonTests(unittest.TestCase):
         # Paths can disappear in a new source patch. Their UIDs stay managed so
         # stale app-owned sets can be removed, while surviving paths retain IDs.
         self.assertTrue({s['uid'] for s in old['itemSets']} <= set(self.bundle['managed_uids']))
-        key=lambda s:(s['associatedChampions'][0],s['title'].rsplit(' · ',1)[-1])
+        key=lambda s:(s['associatedChampions'][0],path_label(s['title']))
         before={key(s):s['uid'] for s in old['itemSets']}
         after={key(s):s['uid'] for s in self.bundle['itemSets']}
         for path in before.keys() & after.keys():self.assertEqual(before[path],after[path])
