@@ -16,6 +16,16 @@ from PIL import Image,ImageDraw,ImageTk
 class Portraits:
     def __init__(self,root,master):
         self.master,self.cache,self.zipped=master,{},None
+        self.load(root)
+
+    def reload(self,root):
+        """A new data pack: new portraits, spell and item icons from its archive."""
+        old=self.zipped
+        self.cache,self.zipped={},None
+        self.load(root)
+        if old:old.close()
+
+    def load(self,root):
         pack=active_pack(root,verify_files=False)
         if pack and 'champion-portraits.zip' in pack[1]['files']:
             path=resource(root,'champion-portraits.zip','')

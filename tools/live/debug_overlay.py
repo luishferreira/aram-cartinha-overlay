@@ -31,7 +31,7 @@ from tools.live.source_cards import SourceCards, combo_rows
 from tools.live.compact_overlay import CompactCards
 from tools.recommendation.build_groups import infer as infer_group
 from tools.live.hotkeys import OverlayHotkeys
-from tools.live.data_paths import resource
+from tools.live.data_paths import active_pack, resource
 
 
 def atomic_json(path, value):
@@ -115,7 +115,7 @@ class DebugApp:
         self.launcher = None
         if not args.demo:
             from tools.launcher.window import Launcher
-            self.launcher = Launcher(self.root,self.stop,self.close,root=ROOT)
+            self.launcher = Launcher(self.root,self.stop,self.close,root=ROOT,on_data=self.reload_data)
         self.hotkey_retry_at = time.monotonic()+2
         self.hotkey_error = len(self.hotkeys.registered) != 2
         if self.hotkey_error:
@@ -327,6 +327,19 @@ class DebugApp:
         if height != self.panel_height:
             self.panel_height = height
             self.root.geometry(f"{self.panel_width}x{height}{self.root.winfo_x():+d}{self.root.winfo_y():+d}")
+
+    def reload_data(self):
+        """Launcher switched to a new data pack between matches: re-read what the overlay shows."""
+        old = self.source_cards
+        self.source_cards = SourceCards(ROOT,log=self.log)
+        old.close()
+        self.catalog = json.loads(resource(ROOT,'champions.json','research/champion-snapshots/champion-catalog.json').read_text(encoding="utf-8"))["champions"]
+        rows = json.loads(resource(ROOT,'augments-ptbr.json','research/public-snapshots/opgg-augments-ptbr.json').read_text(encoding="utf-8"))["data"]
+        self.labels = {row["id"]: row["name"] for row in rows}
+        self.names = load_names(ROOT)
+        self.source_drawn = [None]*3
+        pack = active_pack(ROOT, verify_files=False)
+        self.log("data_pack_applied", generation=pack[1]["generation"] if pack else None)
 
     def close(self):
         self.stop.set()

@@ -12,6 +12,8 @@ from tools.app_identity import set_app_id,apply_icon
 from tools.items.static_sets import load_export
 from tools.launcher.state import ChampionData,SelectionService,percent,import_status,tier_key
 from tools.launcher.updates import UpdateService,install_after_exit
+from tools.launcher.data_updates import DataUpdateService,describe
+from tools.live.data_paths import active_pack
 from tools.launcher.portraits import Portraits,PortraitStrip
 from tools.launcher.spells import SpellPair
 from tools.live.common import normalized
@@ -23,13 +25,17 @@ TIER_COLORS={'S':'#f3cf7a','A':'#7edbc4','B':'#89b5f7','C':'#c5a4e5','D':'#b3bcc
 
 
 class Launcher:
-    def __init__(self,master,stop,on_exit,*,root=None,demo=False,on_overlay=None):
+    def __init__(self,master,stop,on_exit,*,root=None,demo=False,on_overlay=None,on_data=None):
         self.stop,self.on_exit,self.demo = stop,on_exit,demo
         self.root = Path(root or app_root())
         self.data = ChampionData(self.root)
         self.bundle,self.manifest = load_export(self.root)
         self.service = SelectionService(stop,self.root,demo=demo)
         self.updates = UpdateService(self.root,demo=demo)
+        # Daily data packs: downloaded in the background, switched only between matches.
+        self.data_updates = DataUpdateService(self.root,demo=demo)
+        self.data_updates.stop = stop
+        self.on_data = on_data
         set_app_id()
         self.window = tk.Toplevel(master)
         apply_icon(self.window)
@@ -53,6 +59,7 @@ class Launcher:
         self.window.after(100,self.tick)
         if not demo:
             self.window.after(1500,lambda:self.updates.task('check'))
+            self.data_updates.start()
 
     def text(self,parent,text,size=10,color=TEXT,**kwargs):
         return tk.Label(parent,text=text,bg=parent.cget('bg'),fg=color,font=('Segoe UI',size),
@@ -202,11 +209,25 @@ class Launcher:
 
     def build_updates(self):
         self.text(self.update_page,'Atualizações',22).pack(anchor='w')
-        self.text(self.update_page,f'Instalado: {APP_VERSION}',11,color=MUTED).pack(anchor='w',pady=(8,24))
+        self.text(self.update_page,f'Instalado: {APP_VERSION}',11,color=MUTED).pack(anchor='w',pady=(8,0))
+        self.data_label=self.text(self.update_page,'',11,color=MUTED);self.data_label.pack(anchor='w',pady=(2,24))
+        self.show_data_label()
         self.update_message=self.text(self.update_page,'',12,wraplength=800);self.update_message.pack(anchor='w')
         self.update_button=self.button(self.update_page,'Verificar atualizações',self.update_action,accent=True)
         self.update_button.pack(anchor='w',pady=18)
         self.notes=self.text(self.update_page,'',10,color=MUTED,wraplength=900);self.notes.pack(fill='x',pady=12)
+
+    def show_data_label(self):
+        pack=active_pack(self.root,verify_files=False)
+        self.data_label.configure(text=describe(pack[1] if pack else None) or '')
+
+    def reload_data(self):
+        """A new data pack became active: re-read everything the launcher shows from it."""
+        self.data = ChampionData(self.root)
+        self.bundle,self.manifest = load_export(self.root)
+        self.portraits.reload(self.root)
+        self.show_data_label()
+        self.redraw()
 
     def set_page(self,page):
         self.page=page
@@ -349,6 +370,19 @@ class Launcher:
         if self.stop.is_set():return
         if getattr(self,'install_ready',False):self.on_exit();return
         snapshot=self.service.snapshot();state=snapshot['state']
+        if not self.demo and self.data_updates.apply_if_idle(state):
+            try:
+                self.reload_data()
+                if self.on_data:self.on_data()
+            except Exception as error:
+                # Never leave the launcher, overlay and watcher on different generations:
+                # go back to the previous pack and reload everything from it.
+                self.data_updates.reject_active(error)
+                try:
+                    self.reload_data()
+                    if self.on_data:self.on_data()
+                except Exception:
+                    pass
         labels={'offline':'LoL desconectado','connecting':'Conectando ao LoL…',
                 'unavailable':'Conexão indisponível','select':'Seleção de Mayhem',
                 'other_queue':'Outra fila','game':'Em partida','transition':'Atualizando seleção…'}

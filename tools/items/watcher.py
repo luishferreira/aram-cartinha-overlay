@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 
 from tools.items.static_sets import ROOT, load_export, encode
+from tools.live.data_paths import active_pack
 from tools.items.lcu import Lcu, ClientUnavailable, LcuError, champion_context
 from tools.items.import_sets import Importer
 from tools.app_paths import local_root
@@ -41,7 +42,9 @@ class ItemSetWatcher:
             delay = 1
             try:
                 pointer = self.root/'data/item-sets/current.json'
-                if pointer.exists() and json.loads(pointer.read_text('utf8'))['generation'] != bundle['generation']:
+                pack = active_pack(self.root, verify_files=False)
+                if ((pointer.exists() and json.loads(pointer.read_text('utf8'))['generation'] != bundle['generation'])
+                        or (pack and manifest.get('runtime_generation') not in (None, pack[1]['generation']))):
                     bundle, manifest = load_export(self.root)
                     importer = Importer(bundle, self.root)
                     pending, synced = None, None
