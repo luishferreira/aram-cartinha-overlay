@@ -66,20 +66,26 @@ class Http:
         return json.loads(payload),meta
 
 
+# Acquired public inputs and project data config a new intake starts from (never installed
+# apps or credentials). tools/data/ci_state.py keeps the same set between cloud runs.
+SEED_PATTERNS=['research/champion-snapshots/*.json','research/public-snapshots/*.json',
+    'research/aramkit-data/*.json','research/aramkit-data/champion-details/*.json',
+    'research/aramkit-data/conditional-snapshots/**/*.json',
+    'research/external-champions/aramgg-*.html','research/external-champions/aramgg-*.meta.json',
+    'research/arammayhem-mcp/**/*.json','research/aramgg-api/**/*','data/config/*.json','data/sources/arammayhem/**/*']
+SEED_FILES=['research/external-pages-normalized.json']
+
+
 def seed_workspace(root,workspace):
     # Copy only acquired public inputs and project data config, never installed apps or credentials.
-    patterns=['research/champion-snapshots/*.json','research/public-snapshots/*.json',
-        'research/aramkit-data/*.json','research/aramkit-data/champion-details/*.json',
-        'research/aramkit-data/conditional-snapshots/**/*.json',
-        'research/external-champions/aramgg-*.html','research/external-champions/aramgg-*.meta.json',
-        'research/arammayhem-mcp/**/*.json','research/aramgg-api/**/*','data/config/*.json','data/sources/arammayhem/**/*']
-    for pattern in patterns:
+    for pattern in SEED_PATTERNS:
         for path in root.glob(pattern):
             if not path.is_file():continue
             target=workspace/path.relative_to(root)
             target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
-    path=root/'research/external-pages-normalized.json'
-    shutil.copy2(path,workspace/path.relative_to(root))
+    for name in SEED_FILES:
+        path=root/name
+        shutil.copy2(path,workspace/path.relative_to(root))
     # HTML parser is a normal repository module, not an acquired artifact; adapters import it from the project.
 
 
