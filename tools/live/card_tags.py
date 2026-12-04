@@ -37,10 +37,12 @@ class CardTags:
         self.generations[slot] += 1
         self.starts[slot] = now
 
-    def frame(self, image, panel, now):
+    def frame(self, image, panel, now, occluded=False):
         # A reroll can make the global panel classifier uncertain for a moment, and a hovered
         # card looks different from its OCR frame. Neither removes a label at once: a new OCR
         # reading replaces it (publish), and only a lasting change or a closed panel drops it.
+        # While a hovered card's description box hides the faces (occluded), a difference is
+        # expected and never times out; the hold starts again once the box is gone.
         if panel == "present":
             self.last_present = now
         visible = panel == "present" or (self.panel and now-self.last_present <= PANEL_HOLD)
@@ -55,10 +57,10 @@ class CardTags:
                 self.mismatch_since[slot] = None
                 self.tags[slot]["pending"] = False
             else:
-                if self.mismatch_since[slot] is None:
+                if self.mismatch_since[slot] is None and not occluded:
                     self.mismatch_since[slot] = now
                 self.tags[slot]["pending"] = True
-                if now-self.mismatch_since[slot] >= MISMATCH_HOLD:
+                if not occluded and now-self.mismatch_since[slot] >= MISMATCH_HOLD:
                     self.clear(slot, now)
         self.panel = visible
 

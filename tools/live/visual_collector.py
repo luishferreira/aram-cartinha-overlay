@@ -10,7 +10,8 @@ from tools.live.offer_reader import read_offer
 from tools.live.session_history import load_history, process_key
 from tools.live.common import normalized
 from tools.live.visual_evidence import (AnimationDetector, EvidenceLedger, IconBank, PROBE_BOX, descriptor,
-                                      panel_state, scoreboard_visible, self_tab_cells, tooltip_card)
+                                      offer_occluded, panel_state, scoreboard_visible, self_tab_cells,
+                                      tooltip_card)
 from PIL import ImageGrab
 import numpy as np
 from tools.live.card_tags import CardTags
@@ -28,12 +29,17 @@ SCOREBOARD_PERIOD = 1/3
 OFFER_PERIOD = 1/30
 KEY_POLL = .05
 FULL_HOLD = 2.5
+# The shop has the same dark background as the scoreboard and kept full captures plus TAB
+# OCR running while it was open (seen live, 03/12). The scoreboard only counts while TAB is
+# held, read from the key state; this grace covers the time between two key checks.
+TAB_GRACE = .5
 
 
 class VisualCollector:
     def __init__(self, app):
         self.app = app
         self.full_until = 0
+        self.tab_at = None
         self.probe_count = 0
         self.burst_until = 0
         self.level = None
@@ -139,6 +145,7 @@ class VisualCollector:
                     continue
                 if self.app.host.tab_pressed():
                     self.full_until = began+FULL_HOLD
+                    self.tab_at = began
                 if not self.needs_full(began) and self.light_frame(game, began):
                     continue
                 image = ImageGrab.grab(bbox=(game["x"], game["y"], game["x"]+1920, game["y"]+1080), all_screens=True)
@@ -147,7 +154,7 @@ class VisualCollector:
                     continue
                 now = time.monotonic()
                 panel = panel_state(image)
-                tab = panel != "present" and scoreboard_visible(image)
+                tab = panel != "present" and self.tab_held(now) and scoreboard_visible(image)
                 if panel != "absent" or tab:
                     self.full_until = now+FULL_HOLD
                 cursor = self.app.host.cursor_position(game)
@@ -156,7 +163,7 @@ class VisualCollector:
                     self.sequence += 1
                     self.latest = (self.key, self.sequence, now, image, panel, tab, cursor)
                     self.app.tracker.visible = panel
-                    self.tags.frame(image,panel,now)
+                    self.tags.frame(image,panel,now,panel == "present" and offer_occluded(image))
                     self.app.offer_tags = copy.deepcopy(self.tags.tags)
                     selected_slot = self.detector.update(image, now, panel)
                     if panel == "present":
@@ -189,6 +196,9 @@ class VisualCollector:
                 period = OFFER_PERIOD
             self.app.stop.wait(max(0, period-(time.monotonic()-began)))
 
+    def tab_held(self, now):
+        return self.tab_at is not None and now-self.tab_at <= TAB_GRACE
+
     def probe_interval(self, now):
         return LIGHT_INTERVAL if now < self.burst_until else BACKGROUND_INTERVAL
 
@@ -213,7 +223,7 @@ class VisualCollector:
         if not after or process_key(after) != process_key(game):
             return True
         panel = panel_state(probe, PROBE_BOX[:2])
-        if panel != "absent" or scoreboard_visible(probe, PROBE_BOX[:2]):
+        if panel != "absent" or (self.tab_held(time.monotonic()) and scoreboard_visible(probe, PROBE_BOX[:2])):
             self.full_until = time.monotonic()+FULL_HOLD
             return False
         now = time.monotonic()
@@ -234,6 +244,7 @@ class VisualCollector:
         # The interval is re-read each poll, so a level-up during a 2 s wait shortens it.
         while not self.app.stop.is_set() and time.monotonic()-began < self.probe_interval(time.monotonic()):
             if self.app.host.tab_pressed():
+                self.tab_at = time.monotonic()
                 break
             self.app.stop.wait(KEY_POLL)
         return True

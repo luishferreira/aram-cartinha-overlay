@@ -36,7 +36,32 @@ def panel_state(image, origin=None):
     # Silver cards have dark grey lower borders; the old gold-oriented threshold
     # classified them as unknown and therefore rejected otherwise valid choices.
     lower = sum(bool(np.all(px(x, y) > [50, 50, 50])) for x in (440, 808, 1176) for y in (500, 650))
-    return "present" if dark >= 5 and top == 3 and lower >= 4 else "absent" if dark <= 2 or top == 0 else "unknown"
+    if dark >= 5 and top == 3 and lower >= 4:
+        return "present"
+    if origin is None and dark >= 5 and top == 3 and offer_hovered(a):
+        return "present"
+    return "absent" if dark <= 2 or top == 0 else "unknown"
+
+
+# Hovering a card opens its dark description box over the middle of the panel and hides the
+# inner lower borders, which looked like a closed panel plus the TAB scoreboard (seen live,
+# 03/12). The top borders and the outer borders of the side cards stay visible; the scoreboard
+# and the shop cover the top borders. Full frames only: the probe already asks for a full
+# frame when it is unsure.
+HOVER_EDGES = ((440, 500), (440, 650), (1482, 500), (1482, 650))
+
+
+def offer_hovered(a):
+    return all(bool(np.all(a[y, x, :3] > [50, 50, 50])) for x, y in HOVER_EDGES)
+
+
+def offer_occluded(image):
+    """A present panel whose inner card faces are hidden by a hover description box."""
+    if not calibrated(image, None):
+        return False
+    a = np.asarray(image)
+    lower = sum(bool(np.all(a[y, x, :3] > [50, 50, 50])) for x in (440, 808, 1176) for y in (500, 650))
+    return lower < 4 and panel_state(image) == "present"
 
 
 def scoreboard_visible(image, origin=None):

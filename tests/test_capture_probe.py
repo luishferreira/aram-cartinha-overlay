@@ -108,6 +108,25 @@ class LightCaptureTests(unittest.TestCase):
         self.assertLess(time.monotonic()-started, .3)
         self.assertEqual(grab.call_count, 1)
 
+    def test_scoreboard_background_without_tab_is_the_shop_and_stays_on_the_probe(self):
+        from tools.live import visual_collector as module
+        collector = self.collector()
+        # Synthetic: the shop's dark background over the whole probe, as in the live shop frame.
+        dark = Image.new('RGB', (1920, 1080), (200, 180, 150))
+        dark.paste((20, 40, 50), (400, 200, 1500, 800))
+        self.assertEqual((panel_state(dark), scoreboard_visible(dark)), ('absent', True))
+        with patch('tools.live.visual_collector.ImageGrab.grab', return_value=probe(dark)), \
+             patch('tools.live.visual_collector.BACKGROUND_INTERVAL', .05):
+            started = time.monotonic()
+            self.assertTrue(collector.light_frame(collector.app.host.foreground_game(), started))
+            self.assertFalse(collector.needs_full(time.monotonic()))
+            # TAB held: the same background is the scoreboard and needs full frames.
+            collector.tab_at = time.monotonic()
+            self.assertTrue(collector.tab_held(time.monotonic()))
+            self.assertFalse(collector.light_frame(collector.app.host.foreground_game(), time.monotonic()))
+        self.assertTrue(collector.needs_full(time.monotonic()))
+        self.assertFalse(collector.tab_held(collector.tab_at+module.TAB_GRACE+.01))
+
     def test_level_up_shortens_the_probe_interval_for_a_while(self):
         from tools.live import visual_collector as module
         collector = self.collector()
