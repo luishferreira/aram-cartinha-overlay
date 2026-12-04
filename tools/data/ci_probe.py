@@ -27,7 +27,9 @@ PACE = 1.25          # Same spacing as the collectors (1.2-1.25 s between reques
 SAMPLE = (11, 'masteryi')
 ARAMGG = 'https://data.dtodo.cn/api/v1/en/'
 
-# Requests a full daily collection makes per source, to turn the probe into a time estimate.
+# Requests a full daily collection makes per source; the estimate is their sum times PACE
+# (pacing dominates: measured latencies are a few hundred ms). A source the probe could not
+# reach still counts, since the daily job would try it.
 CHAMPIONS = 173
 FULL_REQUESTS = {'aramkit': CHAMPIONS+5, 'blitz': CHAMPIONS+1, 'opgg': 2*CHAMPIONS+2,
                  'arammayhem': 2*CHAMPIONS+40, 'lemonnation': 66, 'aramgg': CHAMPIONS+6,
@@ -40,9 +42,10 @@ MODULES = ['mayhem_data.pipeline', 'mayhem_data.fetch', 'mayhem_data.adapters', 
 
 
 class Probe:
-    def __init__(self):
+    def __init__(self, secret=None):
         self.last = 0
         self.results = []
+        self.secret = secret.encode() if secret else None
 
     def request(self, source, url, check, data=None, headers=None):
         time.sleep(max(0, PACE-(time.monotonic()-self.last)))
@@ -66,6 +69,10 @@ class Probe:
             row.update(status=None, outcome='network_error', detail=type(error).__name__)
             payload = None
         row['ms'] = round((time.monotonic()-started)*1000)
+        # Raw bytes of every response, before any format check, so an echo in a page that
+        # is not JSON stops the probe too. HTTP error bodies are never read.
+        if payload is not None and self.secret and self.secret in payload:
+            raise SystemExit('Credential reflected in a response; stopping without saving anything.')
         if payload is not None:
             try:
                 detail = check(payload)
@@ -78,7 +85,7 @@ class Probe:
 
 
 def as_json(payload):
-    return json.loads(payload)
+    json.loads(payload)  # Only the format is checked; no response body goes into the report.
 
 
 def has(*markers):
@@ -136,10 +143,8 @@ def probe_sources(probe, key=None):
     config = probe.request('aramgg', ARAMGG+'config.json',
                            lambda p: {k: json.loads(p).get(k) for k in ('dataVersion', 'gamePatch')})
     if key and config:
-        payload = probe.request('aramgg', ARAMGG+f'data/champion-augments/{cid}.json', as_json,
-                                headers={'Authorization': 'Bearer '+key})
-        if payload is not None and key.encode() in payload:
-            raise SystemExit('Credential reflected in a response; stopping without saving anything.')
+        probe.request('aramgg', ARAMGG+f'data/champion-augments/{cid}.json', as_json,
+                      headers={'Authorization': 'Bearer '+key})
 
 
 def linux_imports():
@@ -172,7 +177,7 @@ def main():
         key = sys.stdin.readline().strip()
         if not re.fullmatch(r'hx_live_[a-fA-F0-9]+', key):
             raise SystemExit('ARAMGG credential on stdin has an unexpected format; nothing was displayed.')
-    probe = Probe()
+    probe = Probe(key)
     started = datetime.now(timezone.utc)
     probe_sources(probe, key)
     verdict, minutes = summarize(probe.results)
