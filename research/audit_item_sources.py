@@ -11,6 +11,9 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'research/item-sources/2026-11-06'
+import sys  # noqa: E402
+sys.path.insert(0, str(ROOT/'tools/data'))
+from mayhem_data.retry import retrying  # noqa: E402
 HOSTS = {'arammayhem.com', 'mayhemstats.com', 'op.gg', 'lol-api-champion.op.gg', 'lemonnation.gg',
          'lmzenzxbhotszvwsnhlm.supabase.co', 'api.github.com', 'raw.githubusercontent.com'}
 
@@ -43,15 +46,17 @@ class Archive:
             if hashlib.sha256(raw).hexdigest() != saved['sha256']:
                 raise ValueError('Archived source hash mismatch')
             return raw
-        time.sleep(max(0, 1.15 - (time.monotonic() - self.last)))
-        self.last = time.monotonic()
-        req = Request(url, headers={'User-Agent': 'MayhemResearch/0.3', 'Accept-Encoding': 'identity', **(headers or {})})
-        try:
+        def attempt():
+            time.sleep(max(0, 1.15 - (time.monotonic() - self.last)))
+            self.last = time.monotonic()
+            req = Request(url, headers={'User-Agent': 'MayhemResearch/0.3', 'Accept-Encoding': 'identity', **(headers or {})})
             with urlopen(req, timeout=35) as response:
                 raw = response.read()
-                meta = dict(url=url, final_url=response.url, status=response.status,
+                return raw, dict(url=url, final_url=response.url, status=response.status,
                             content_type=response.headers.get('Content-Type'), content_range=response.headers.get('Content-Range'), collected_at=now(),
                             sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw), file=str(path.relative_to(self.out)))
+        try:
+            raw, meta = retrying(attempt, urlparse(url).hostname)
             if urlparse(meta['final_url']).hostname not in HOSTS:
                 raise ValueError('Unexpected redirect origin')
             path.parent.mkdir(parents=True, exist_ok=True)

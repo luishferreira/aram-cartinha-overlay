@@ -18,8 +18,17 @@ The job's own record (state, step logs, publish report) is data/local/daily-data
 outside the intake, because pipeline.py fetch creates the intake folder itself.
 
 A new patch is not special: the publish checks decide. Nothing here activates data in the
-project, changes an installed app or commits anything. A failed step stops the job; --resume
-continues the newest unfinished intake from that step (completed steps are skipped).
+project, changes an installed app or commits anything.
+
+Failures (decided by the user, 04/12): collectors retry transient errors (network, 5xx) and
+never blocks (401/403/404/429). A source that still fails keeps its last good data, with its
+own dates, and the run goes on with the others ('degraded'); once a reference source shows a
+new patch, a source still stuck on the previous one is excluded from the pack instead
+(recorded in the pack manifest). Sources kept stale are declared in the pack too. Three cases
+stop the run instead (--resume retries): no source refreshed; ARAMKit stale across a patch
+change (no arsenals without it); item references stale across a patch change; conditional
+builds that failed while ARAMKit brought a new release. A failure of the build itself stops
+the job; --resume continues from that step.
 """
 import argparse
 from datetime import datetime, timezone
@@ -41,8 +50,23 @@ KEEP_RECENT = 7
 KEY_FORMAT = re.compile(r'hx_live_[a-fA-F0-9]+')
 PUBLIC_SOURCES = ['aramkit', 'opgg', 'blitz', 'arammayhem']
 ITEM_SOURCES = ['arammayhem', 'opgg', 'lemonnation']
-STEPS = ['fetch', 'aramgg', 'conditionals', *[f'items:{s}' for s in ITEM_SOURCES],
+STEPS = ['fetch', 'aramgg', 'conditionals', *[f'items:{s}' for s in ITEM_SOURCES], 'sources',
          'build', 'verify', 'derive', 'runtime', 'publish']
+# Steps whose failure keeps that source's last good data instead of stopping the job.
+SOURCE_STEPS = {'aramgg', 'conditionals', *[f'items:{s}' for s in ITEM_SOURCES]}
+PIPELINE_SOURCES = ['aramkit', 'opgg', 'blitz', 'arammayhem', 'aramgg']
+# A patch change is read only from the same source's own label (16.xx and 26.xx are never
+# compared with each other): ARAMKit's, else Blitz's.
+REFERENCE_SOURCES = ['aramkit', 'blitz']
+SOURCE_RECORD = 'research/daily-sources.json'
+REFRESH = 'research/item-sources/patch-refresh'
+LAST_GOOD = 'research/item-sources/last-good'
+# The first name of each list is the normalized reference; the folder after the coverage is the
+# raw page archive the references point to (kept with them for traceability).
+ITEM_OUTPUTS = {'arammayhem': ['normalized/arammayhem.json', 'arammayhem-coverage.json', 'arammayhem',
+                               'unresolved-recommendations.json'],
+                'opgg': ['normalized/opgg.json', 'opgg-coverage.json', 'opgg'],
+                'lemonnation': ['normalized/lemonnation.json', 'lemonnation-coverage.json', 'lemonnation']}
 
 
 def now_utc():
@@ -117,7 +141,7 @@ def step_command(step, workspace, base, publish, first, record):
     python = sys.executable
     if step == 'fetch':
         command = [python, 'tools/data/pipeline.py', 'fetch', '--sources', *PUBLIC_SOURCES,
-                   '--workspace', str(workspace)]
+                   '--workspace', str(workspace), '--isolate-sources']
         return command+(['--resume'] if (workspace/'intake.json').exists() else [])
     if step == 'aramgg':
         return [python, 'research/collect_aramgg_api.py', '--output', str(workspace/'research/aramgg-api'),
@@ -136,6 +160,8 @@ def step_command(step, workspace, base, publish, first, record):
         return [python, 'tools/data/derive_patch_candidate.py', '--input-root', str(workspace)]
     if step == 'runtime':
         return [python, '-m', 'tools.data.daily', '--verify-runtime', str(workspace)]
+    if step == 'sources':
+        return None  # runs in-process (plan_sources)
     if step == 'publish':
         return [python, '-m', 'tools.release.publish_data', '--runtime', str(workspace/'data/runtime'),
                 '--report', str(record/'publish.json')]+(['--publish'] if publish else [])+(['--first'] if first else [])
@@ -176,6 +202,145 @@ def verify_runtime(workspace):
     return result
 
 
+def copy_item_outputs(source, origin, target):
+    """Copy one item source's reference outputs (normalized pages, coverage, archive) between
+    a patch-refresh folder and a last-good folder. False when origin has none."""
+    origin, target = Path(origin), Path(target)
+    names = ITEM_OUTPUTS[source]
+    if not all((origin/n).exists() for n in names):
+        return False
+    for name in names:
+        source_path, target_path = origin/name, target/name
+        if target_path.is_dir():
+            shutil.rmtree(target_path)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        if source_path.is_dir():
+            shutil.copytree(source_path, target_path)
+        else:
+            shutil.copy2(source_path, target_path)
+    return True
+
+
+def seed_last_good(workspace, project=ROOT, previous=None):
+    """Give the intake the last good item references and the source record of the previous run:
+    from `previous` (the intake of the last published daily run) when given, else from the
+    project (a checkout restored from the cloud state keeps them under last-good; a project that
+    never ran the job falls back to its active patch-refresh references)."""
+    workspace, project = Path(workspace), Path(project)
+    origins = [Path(previous)] if previous else []
+    origins.append(project)
+    for source in ITEM_SOURCES:
+        if not (workspace/LAST_GOOD/ITEM_OUTPUTS[source][0]).exists():
+            any(copy_item_outputs(source, origin/LAST_GOOD, workspace/LAST_GOOD) for origin in origins) or \
+                copy_item_outputs(source, project/REFRESH, workspace/LAST_GOOD)
+    if not (workspace/SOURCE_RECORD).exists():
+        for origin in origins:
+            if (origin/SOURCE_RECORD).exists():
+                (workspace/SOURCE_RECORD).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(origin/SOURCE_RECORD, workspace/SOURCE_RECORD)
+                break
+
+
+def previous_intake(state, intakes=INTAKES):
+    """The intake of the baseline run when it is a daily run (published), else None."""
+    folder = Path(state['baseline']).parents[1]
+    return folder if FOLDER.fullmatch(folder.name) and folder.parent == Path(intakes) else None
+
+
+def aramkit_release(workspace):
+    """The ARAMKit release the intake's champion files come from (as in its URLs)."""
+    records = read(Path(workspace)/'research/aramkit-data/manifest.json')
+    bases = {r['url'].split('champion-details/')[0] for r in records}
+    return bases.pop().split('/data/')[1].split('/')[0] if len(bases) == 1 else None
+
+
+def conditionals_match(workspace):
+    """True when the conditional builds the intake points to belong to its ARAMKit release (or
+    there are none). Otherwise the build would reject them, so keeping them is not possible."""
+    pointer = Path(workspace)/'research/aramkit-data/conditionals-current.json'
+    if not pointer.exists():
+        return True
+    try:
+        return read(pointer).get('release') == aramkit_release(workspace)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return False
+
+
+def patch_changed(then, now):
+    """Compare one reference source's own labels: ARAMKit's when both are known, else Blitz's.
+    None when neither is known on both sides (unknown stays unknown)."""
+    for source in REFERENCE_SOURCES:
+        if then.get(source) and now.get(source):
+            return {source: {'then': then[source], 'now': now[source]}} if then[source] != now[source] else {}
+    return None
+
+
+def source_labels(workspace, fresh):
+    """Today's own patch label of each fresh reference source, as published."""
+    labels = {}
+    try:
+        if 'aramkit' in fresh:
+            labels['aramkit'] = read(Path(workspace)/'intake.json')['completed']['aramkit']['patch']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    if 'blitz' in fresh:
+        for path in sorted((Path(workspace)/'research/champion-snapshots').glob('blitz-*.json')):
+            try:
+                labels['blitz'] = read(path)['payload']['data'][0]['patch']
+                break
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                continue
+    return {k: str(v) for k, v in labels.items() if v}
+
+
+def plan_sources(workspace, state, name, clock=now_utc):
+    """After collection: which sources are fresh, which keep their last good data and which
+    are excluded because the patch changed since they were last collected. Item references
+    that are stale across a patch change stop the run (old arsenals would look current)."""
+    workspace = Path(workspace)
+    intake = read(workspace/'intake.json')
+    steps = state['steps']
+    fresh = [s for s in PUBLIC_SOURCES if s in (intake.get('completed') or {})]
+    if (steps.get('aramgg') or {}).get('status') == 'ok':
+        fresh.append('aramgg')
+    if not fresh:
+        raise RuntimeError('No source was refreshed today; nothing new to build.')
+    items = [f'items:{s}' for s in ITEM_SOURCES]
+    fresh_items = [i for i in items if (steps.get(i) or {}).get('status') == 'ok']
+    labels = source_labels(workspace, fresh)
+    record = read(workspace/SOURCE_RECORD) if (workspace/SOURCE_RECORD).exists() else {}
+    excluded, stale, blocked = {}, {}, {}
+    for source in [*PIPELINE_SOURCES, *items]:
+        if source in fresh or source in fresh_items:
+            continue
+        previous = record.get(source) or {}
+        changed = patch_changed(previous.get('reference') or {}, labels)
+        detail = {'last_collected': previous.get('collected_at'), 'run': previous.get('run')}
+        if changed and source in items:
+            blocked[source] = {**detail, 'patch_labels': changed}
+        elif changed:
+            excluded[source] = {'reason': 'stale_after_patch_change', **detail, 'patch_labels': changed}
+        else:
+            stale[source] = detail
+    if 'aramkit' in excluded:
+        raise RuntimeError('ARAMKit is stale after a patch change; without it there are no arsenals. '
+                           'Resume when ARAMKit answers again.')
+    if blocked:
+        raise RuntimeError('Item references stale after a patch change: '+', '.join(sorted(blocked))
+                           +'. Resume when the source answers again.')
+    collected = clock().isoformat()
+    for source in [*fresh, *fresh_items]:
+        # Only today's labels: an older label would date this collection to a previous patch.
+        # With no reference source today the patch is unknown, and unknown never excludes.
+        record[source] = {'collected_at': collected, 'run': name, 'reference': labels}
+    write(workspace/SOURCE_RECORD, record)
+    intake['excluded_sources'] = excluded
+    intake['stale_sources'] = stale
+    write(workspace/'intake.json', intake)
+    return {'fresh': [*fresh, *fresh_items], 'stale': sorted(stale), 'excluded': excluded, 'labels': labels,
+            'public_failures': intake.get('failed') or {}}
+
+
 def run_job(name, key=None, publish=False, first=False, runner=run_step, clock=now_utc,
             intakes=INTAKES, records=RECORDS, keep=KEEP_RECENT):
     """Run (or continue) every step of one daily run; its record keeps each outcome."""
@@ -188,7 +353,20 @@ def run_job(name, key=None, publish=False, first=False, runner=run_step, clock=n
     state.pop('failed_step', None)
     write(record/'daily.json', state)
     for step in STEPS:
-        if state['steps'].get(step, {}).get('status') == 'ok':
+        if state['steps'].get(step, {}).get('status') in ('ok', 'degraded'):
+            continue
+        if step == 'sources':
+            started = clock().isoformat()
+            try:
+                state['sources'] = plan_sources(workspace, state, name, clock)
+                outcome = {'status': 'ok'}
+            except Exception as error:
+                outcome = {'status': 'failed', 'error': f'{type(error).__name__}: {error}'[:300]}
+            state['steps'][step] = {**outcome, 'started_at': started, 'finished_at': clock().isoformat()}
+            if outcome['status'] != 'ok':
+                state.update(status='failed', failed_step=step, finished_at=clock().isoformat())
+                return finish(state, name, intakes, records, keep)
+            write(record/'daily.json', state)
             continue
         if step == 'aramgg' and not key:
             raise SystemExit('The ARAMGG step needs the key (--aramgg-key-prompt or --aramgg-key-stdin).')
@@ -202,16 +380,37 @@ def run_job(name, key=None, publish=False, first=False, runner=run_step, clock=n
         state['steps'][step] = {'status': 'ok' if code == 0 else 'failed', 'exit_code': code,
                                 'started_at': started, 'finished_at': clock().isoformat(),
                                 'log': str(log.relative_to(record))}
+        if step == 'fetch' and code == 0:
+            seed_last_good(workspace, previous=previous_intake(state, intakes))
+        if step.startswith('items:'):
+            source = step.split(':', 1)[1]
+            if code == 0:
+                copy_item_outputs(source, workspace/REFRESH, workspace/LAST_GOOD)
+            elif copy_item_outputs(source, workspace/LAST_GOOD, workspace/REFRESH):
+                code = None  # fell back to the last good references
+        elif step in SOURCE_STEPS and code != 0 and (step != 'conditionals' or conditionals_match(workspace)):
+            # ARAMGG and the conditional builds publish their pointer only after a complete
+            # acquisition, so the intake still points to the last good data. Conditional builds
+            # of an older ARAMKit release cannot be kept: that failure stays and --resume retries.
+            code = None
+        if code is None:
+            state['steps'][step]['status'] = 'degraded'
+            state.setdefault('degraded', []).append(step)
+            write(record/'daily.json', state)
+            continue
         if code != 0:
             # A publish report with failed checks means nothing was uploaded and the last pack
             # stays: final for this run. Any other failure (a collector, the network, the GitHub
             # API mid-upload) leaves the run 'failed', which --resume continues from this step.
-            checks_failed = step == 'publish' and (record/'publish.json').exists() and                 not read(record/'publish.json').get('ok')
+            checks_failed = (step == 'publish' and (record/'publish.json').exists()
+                             and not read(record/'publish.json').get('ok'))
             state.update(status='checks_failed' if checks_failed else 'failed', failed_step=step,
                          finished_at=clock().isoformat())
             return finish(state, name, intakes, records, keep)
         write(record/'daily.json', state)
     report = read(record/'publish.json')
+    # 'complete' even when degraded: the sources that failed kept their last good data (or were
+    # excluded after a patch change), all listed in state['sources'] and state['degraded'].
     state.update(status='complete', finished_at=clock().isoformat(), published=bool(report.get('published')),
                  generation=report.get('generation'), patch=intake_patch(workspace))
     return finish(state, name, intakes, records, keep)
@@ -278,7 +477,11 @@ def main():
             raise SystemExit('The ARAMGG key is required (--aramgg-key-prompt or --aramgg-key-stdin).')
         print(f'Daily data job: data/intake/{name}', flush=True)
         state = run_job(name, key, args.publish, args.first)
+        sources = state.get('sources') or {}
         summary = {'intake': name, 'status': state['status'], 'failed_step': state.get('failed_step'),
+                   'degraded': state.get('degraded', []), 'stale_sources': sources.get('stale', []),
+                   'excluded_sources': sorted(sources.get('excluded') or {}),
+                   'public_failures': sorted(sources.get('public_failures') or {}),
                    'published': state.get('published'), 'generation': state.get('generation'),
                    'patch': state.get('patch'), 'removed': state.get('retention_removed', [])}
         write(STATE/'latest.json', summary)

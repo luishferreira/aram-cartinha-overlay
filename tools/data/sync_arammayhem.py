@@ -14,8 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+import sys
 
 PROJECT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT/'tools/data'))
+from mayhem_data.retry import retrying  # noqa: E402
 BASE = PROJECT / 'data' / 'sources' / 'arammayhem'
 INDEX_URL = 'https://arammayhem.com/data/v1/index.json'
 ATTRIBUTION = 'Data: arammayhem.com'
@@ -30,14 +33,16 @@ def get(url):
     parsed = urlparse(url)
     if parsed.scheme != 'https' or parsed.hostname != 'arammayhem.com':
         raise ValueError(f'Unexpected source origin: {url}')
-    request = Request(url, headers={'User-Agent':'MayhemResearch/0.1', 'Accept-Encoding':'identity'})
-    with urlopen(request, timeout=45) as response:
-        if urlparse(response.url).hostname != 'arammayhem.com':
-            raise ValueError('Unexpected redirect origin')
-        data = response.read()
-        return data, {'url':url, 'final_url':response.url, 'status':response.status,
-                      'collected_at':now(), 'bytes':len(data), 'sha256':sha(data),
-                      'content_type':response.headers.get('Content-Type')}
+    def attempt():
+        request = Request(url, headers={'User-Agent':'MayhemResearch/0.1', 'Accept-Encoding':'identity'})
+        with urlopen(request, timeout=45) as response:
+            if urlparse(response.url).hostname != 'arammayhem.com':
+                raise ValueError('Unexpected redirect origin')
+            data = response.read()
+            return data, {'url':url, 'final_url':response.url, 'status':response.status,
+                          'collected_at':now(), 'bytes':len(data), 'sha256':sha(data),
+                          'content_type':response.headers.get('Content-Type')}
+    return retrying(attempt, 'arammayhem.com')
 
 def parse(data, extension):
     text = data.decode('utf-8-sig')

@@ -33,11 +33,15 @@ def main():
     fetch.add_argument('--sources',nargs='+',choices=['blitz','opgg','aramkit','arammayhem'],required=True)
     fetch.add_argument('--workspace',type=Path,required=True)
     fetch.add_argument('--resume',action='store_true')
+    fetch.add_argument('--isolate-sources',action='store_true',
+                       help='A failed source keeps its last good data and the others continue (daily job)')
     args=parser.parse_args()
     if args.command=='build':result=build(args.input_root,args.output,args.baseline_output)
     elif args.command=='fetch':
         from mayhem_data.fetch import fetch_sources
-        result=fetch_sources(ROOT,args.workspace,args.sources,args.resume)
+        result=fetch_sources(ROOT,args.workspace,args.sources,args.resume,args.isolate_sources)
+        if result['status']=='failed':
+            print(json.dumps(result,ensure_ascii=True,indent=2));raise SystemExit(1)
     elif args.command=='verify':result=verify_run(args.output,read(args.output/'current.json')['run'])
     elif args.command=='status':result=status(args.output)
     elif args.command=='changes':

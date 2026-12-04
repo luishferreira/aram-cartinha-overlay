@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from .common import atomic_json, digest, now, read, write
+from .retry import retrying
 
 HOSTS={'blitz.gg','data.v2.iesdev.com','utils.iesdev.com','lol-api-champion.op.gg',
        'aramkit.com','data.aramkit.com','arammayhem.com'}
@@ -42,15 +43,16 @@ class Http:
         cache=self.workspace/'http'/key
         if cached and cache.exists() and digest(cache.read_bytes())==cached['sha256']:
             return cache.read_bytes(),cached
-        delay=max(0,1.2-(time.monotonic()-self.last_request))
-        time.sleep(delay)
-        try:
+        def attempt():
+            time.sleep(max(0,1.2-(time.monotonic()-self.last_request)))
             self.last_request=time.monotonic()
             with urlopen(Request(url,headers={'User-Agent':'MayhemResearch/0.2','Accept-Encoding':'identity'}),timeout=45) as response:
                 safe_url(response.url)
                 payload=response.read()
-                meta={'url':url,'final_url':response.url,'status':response.status,
+                return payload,{'url':url,'final_url':response.url,'status':response.status,
                     'collected_at':now(),'sha256':digest(payload),'bytes':len(payload)}
+        try:
+            payload,meta=retrying(attempt,urlparse(url).hostname)
             replace_bytes(cache,payload)
             self.checkpoint['requests'][key]=meta
             atomic_json(self.path,self.checkpoint)
@@ -274,7 +276,52 @@ def fetch_arammayhem(workspace,http):
     return {'mcp_requests':len(records),'champions':len(champions),'augment_ids':len(augments),'completed_at':now()}
 
 
-def fetch_sources(root,workspace,sources,resume=False):
+# Files each public source writes in an intake. With isolate=True a failed source gets these
+# back exactly as they were before its attempt (the last good data seeded from the previous
+# run, with its own dates), so one source failing never mixes partial data into the build.
+SOURCE_FILES={
+    'aramkit':['research/aramkit-data/*.json','research/aramkit-data/champion-details/*.json',
+               'research/external-snapshots/aramkit-home.html'],
+    'opgg':['research/champion-snapshots/opgg-*.json','research/public-snapshots/opgg-*'],
+    'blitz':['research/champion-snapshots/blitz-*.json','research/public-snapshots/blitz-*'],
+    'arammayhem':['data/sources/arammayhem/**/*','research/arammayhem-mcp/**/*','mcp-release.json'],
+}
+
+
+def source_files(workspace,source):
+    found=set()
+    for pattern in SOURCE_FILES[source]:
+        found.update(p for p in Path(workspace).glob(pattern) if p.is_file())
+    return found
+
+
+def backup_source(workspace,source):
+    """Copy the source's files aside before an attempt. A finished backup left by an attempt
+    that was interrupted (process killed) is restored first, so its partial files never stay;
+    an unfinished copy means the files were not touched yet and is simply discarded."""
+    folder=workspace/'.source-backup'/source
+    partial=folder.with_name(source+'.partial')
+    if folder.exists():restore_source(workspace,source,folder)
+    if partial.exists():shutil.rmtree(partial)
+    for path in source_files(workspace,source):
+        target=partial/path.relative_to(workspace)
+        target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
+    partial.mkdir(parents=True,exist_ok=True);partial.replace(folder)
+    return folder
+
+
+def restore_source(workspace,source,folder):
+    for path in source_files(workspace,source):
+        if not (folder/path.relative_to(workspace)).exists():path.unlink()
+    if folder.exists():
+        for path in folder.rglob('*'):
+            if path.is_file():
+                target=workspace/path.relative_to(folder)
+                target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
+        shutil.rmtree(folder)
+
+
+def fetch_sources(root,workspace,sources,resume=False,isolate=False):
     root=Path(root).resolve();workspace=Path(workspace).resolve()
     intended=(root/'data/intake').resolve()
     if intended not in workspace.parents:raise ValueError(f'Workspace must be a child of {intended}')
@@ -288,20 +335,36 @@ def fetch_sources(root,workspace,sources,resume=False):
     state=read(marker)
     if sorted(state['sources'])!=sorted(sources):raise ValueError('Resume requires the same source selection.')
     http=Http(workspace,resume)
+    state.setdefault('failed',{})
     try:
         # Discover a new champion catalog before fetching champion-specific rankings.
         for source in sorted(sources,key=lambda s:0 if s=='aramkit' else 1):
             if source in state['completed']:continue
-            if source=='aramkit':result=fetch_aramkit(workspace,http)
-            elif source=='arammayhem':result=fetch_arammayhem(workspace,http)
-            else:result=fetch_rankings(workspace,http,source,champion_catalog(workspace))
+            backup=backup_source(workspace,source) if isolate else None
+            try:
+                if source=='aramkit':result=fetch_aramkit(workspace,http)
+                elif source=='arammayhem':result=fetch_arammayhem(workspace,http)
+                else:result=fetch_rankings(workspace,http,source,champion_catalog(workspace))
+            except BaseException as error:
+                if not isolate:raise
+                restore_source(workspace,source,backup)
+                # The MCP pin was restored away with the files, so its checkpoint goes too.
+                if source=='arammayhem':http.checkpoint.pop('mcp',None);atomic_json(http.path,http.checkpoint)
+                if not isinstance(error,Exception):raise  # interrupted: restored, then stop
+                state['failed'][source]={'error':f'{type(error).__name__}: {error}'[:500],'at':now()}
+                atomic_json(marker,state)
+                print(f'{source}: failed, keeping its last good data ({type(error).__name__})',flush=True)
+                continue
+            if backup is not None and backup.exists():shutil.rmtree(backup)
+            state['failed'].pop(source,None)
             state['completed'][source]=result;atomic_json(marker,state)
-        state['status']='complete'
+        # partial: some sources kept their last good data; failed: none was refreshed.
+        state['status']='complete' if not state['failed'] else 'partial' if state['completed'] else 'failed'
         state.pop('error',None);state.pop('failed_at',None)
         atomic_json(marker,state)
     except Exception as error:
         state.update(status='failed',error=str(error),failed_at=now());atomic_json(marker,state)
         raise
-    return {'workspace':str(workspace),'sources':state['completed'],
+    return {'workspace':str(workspace),'status':state['status'],'sources':state['completed'],'failed':state['failed'],
         'next':f'python tools/data/pipeline.py build --input-root "{workspace}"',
         'note':'No publication yet. Unselected sources retain their original dates and coverage.'}

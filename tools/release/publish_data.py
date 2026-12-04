@@ -73,7 +73,9 @@ def summary(directory, manifest):
             'sets': sets, 'set_total': sum(sets.values()),
             'augments_ptbr': sorted(r['id'] for r in read_json(directory/'augments-ptbr.json')['data']),
             'augments_enus': sorted(r['id'] for r in read_json(directory/'augments-enus.json')['data']),
-            'source_rows': rows, 'freshness': freshness}
+            'source_rows': rows, 'freshness': freshness,
+            'excluded': dict((manifest.get('source_metadata') or {}).get('excluded_sources') or {}),
+            'stale': dict((manifest.get('source_metadata') or {}).get('stale_sources') or {})}
 
 
 def within(lost, total, limit):
@@ -114,12 +116,24 @@ def gates(candidate, previous, first=False):
     share = len(gone)/len(previous['augments_ptbr']) if previous['augments_ptbr'] else 0
     result.append(check('augments_not_dropping', within(len(gone), len(previous['augments_ptbr']), MAX_AUGMENT_DROP),
                         {'missing': gone, 'share': round(share, 4), 'limit': MAX_AUGMENT_DROP}))
+    excluded = candidate.get('excluded') or {}
+    for source in sorted(excluded):
+        # Declared by the daily job (stale after a patch change), not a silent loss: the app
+        # shows the remaining sources and the score redistributes the weight.
+        result.append(check(f'source_excluded:{source}', True, excluded[source]))
+    for source, detail in sorted((candidate.get('stale') or {}).items()):
+        # Kept its last good data, same patch: shown in the report, never hidden.
+        result.append(check(f'source_stale:{source}', True, detail))
     for source, before in sorted(previous['source_rows'].items()):
+        if source in excluded:
+            continue
         after = candidate['source_rows'].get(source, 0)
         loss = (before-after)/before if before else 0
         result.append(check(f'source_rows:{source}', within(before-after, before, MAX_SOURCE_ROWS_DROP),
                             {'published': before, 'candidate': after, 'drop': round(loss, 4)}))
     for source, before in sorted(previous['freshness'].items()):
+        if source in excluded:
+            continue
         after = candidate['freshness'].get(source)
         # Unknown stays unknown: only two known dates can show a source going back in time.
         ok = before is None or after is None or after >= before
@@ -239,7 +253,8 @@ def run(runtime, publish=False, fetcher=fetch, github=None, now=None, first=Fals
         candidate = summary(directory, manifest)
         index = published_index(fetcher)
         previous = previous_pack(index, Path(scratch)/'previous', fetcher)
-    report['candidate'] = {k: candidate[k] for k in ('generation', 'created_at', 'set_total', 'source_rows', 'freshness')}
+    report['candidate'] = {k: candidate[k] for k in ('generation', 'created_at', 'set_total', 'source_rows', 'freshness',
+                                                     'excluded', 'stale')}
     report['previous'] = previous and {k: previous[k] for k in ('generation', 'created_at', 'set_total',
                                                                 'source_rows', 'freshness')}
     report['checks'] = gates(candidate, previous, first)

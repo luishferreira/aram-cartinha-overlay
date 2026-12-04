@@ -137,15 +137,24 @@ def build(root=ROOT, output=None, baseline_output=None):
     if baseline_output is not None and baseline_output.resolve()==output.resolve():
         raise ValueError('Use a separate candidate output when providing a baseline')
     output.mkdir(parents=True,exist_ok=True)
-    if (root/'intake.json').exists() and read(root/'intake.json')['status']!='complete':
+    # 'partial': some sources failed and kept their last good data, recorded in intake.json.
+    if (root/'intake.json').exists() and read(root/'intake.json')['status'] not in ('complete','partial'):
         raise ValueError('Intake is incomplete. Resume acquisition; last good publication is unchanged.')
     config=read(root/'data/config/pipeline.json');rules=read(root/'data/config/rules.json')['rules']
     identity,batches=load_all(root)
-    batches=[b for b in batches if b.source in config['enabled_sources']]
+    # A source the daily job excluded (stale after a patch change) stays out of this run and
+    # is recorded in its manifest; its absence is declared, not inferred.
+    intake=read(root/'intake.json') if (root/'intake.json').exists() else {}
+    excluded=intake.get('excluded_sources') or {}
+    # Sources that kept their last good data (with their own dates) are declared, not hidden.
+    stale=intake.get('stale_sources') or {}
+    batches=[b for b in batches if b.source in config['enabled_sources'] and b.source not in excluded]
+    # Its identity mappings go too: they point at entities only its own batches define.
+    identity.mapping_evidence=[r for r in identity.mapping_evidence if r['source'] not in excluded]
     if any(b.source in config['excluded_augment_sources'] for b in batches):raise ValueError('Excluded source')
     ids=entity_universe(batches)
     expected=set(identity.champions.values())
-    report=validate(batches,expected,rules,ids,config['primary_sources'])
+    report=validate(batches,expected,rules,ids,[s for s in config['primary_sources'] if s not in excluded])
     for row in identity.mapping_evidence:
         if row['method']=='unresolved':report['issues'].append({'source':row['source'],'severity':'warning','code':'unresolved_identity','detail':row})
     report['counts']=dict(Counter(r['severity'] for r in report['issues']))
@@ -157,7 +166,8 @@ def build(root=ROOT, output=None, baseline_output=None):
         batch.metadata['snapshot_id']=batch.source+':'+digest({'metadata':batch.metadata,'artifacts':sorted(batch.artifacts)})[:20]
     code_hash=digest({p.name:digest(p.read_bytes()) for p in sorted(Path(__file__).parent.glob('*.py'))})
     run=digest({'schema':SCHEMA_VERSION,'code':code_hash,'config':config,'rules':rules,
-                'sources':{b.source:b.metadata['snapshot_id'] for b in batches}})[:24]
+                'sources':{b.source:b.metadata['snapshot_id'] for b in batches},
+                **({'excluded_sources':excluded} if excluded else {}),**({'stale_sources':stale} if stale else {})})[:24]
     directory=output/'runs'/run
     if (directory/'manifest.json').exists():
         result=verify_run(output,run)
@@ -215,7 +225,8 @@ def build(root=ROOT, output=None, baseline_output=None):
         artifacts={sha:meta for batch in batches for sha,meta in batch.artifacts.items()}
         manifest={'schema_version':SCHEMA_VERSION,'run':run,'created_at':now(),
             'parent_run':current['run'] if current else None,'code_hash':code_hash,
-            'sources':metadata,'artifacts':artifacts,
+            'sources':metadata,'artifacts':artifacts,**({'excluded_sources':excluded} if excluded else {}),
+            **({'stale_sources':stale} if stale else {}),
             'outputs':{p.name:file_digest(p) for p in directory.iterdir() if p.is_file()}}
         write(directory/'manifest.json',manifest)
         result=verify_run(output,run)

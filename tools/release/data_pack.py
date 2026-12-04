@@ -230,7 +230,8 @@ def build(root=ROOT):
         generation = hashlib.sha256(encode(identity)).hexdigest()[:24]
         manifest = {'schema_version':1,'kind':'overlay-runtime-data','generation':generation,**identity,
                     'champions':len({c['id'] for c in read(temp/'champions.json')['champions']}),
-                    'source_metadata':{k:source_manifest[k] for k in ('run','created_at','sources')},
+                    'source_metadata':{k:source_manifest[k] for k in ('run','created_at','sources','excluded_sources','stale_sources')
+                                       if k in source_manifest},
                     'rows':counts,'excluded_tables':['build_profiles','conditional_item_groups','identity_mappings',
                         'artifact_origins','patch_notes','rules','review_queue','change_events'],
                     'bytes':{p.name:p.stat().st_size for p in temp.iterdir()}}

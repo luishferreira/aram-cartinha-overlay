@@ -15,6 +15,9 @@ from pathlib import Path
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from urllib.error import HTTPError
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/data'))
+from mayhem_data.retry import retrying, server_error, transient  # noqa: E402
+
 BASE='https://data.dtodo.cn/api/v1/en/'
 OUT=Path(__file__).parent/'aramgg-api'
 
@@ -54,8 +57,10 @@ def main():
     opener=build_opener(NoRedirect())
     output.mkdir(parents=True,exist_ok=True)
     def public(path):
-        with opener.open(Request(BASE+path,headers={'User-Agent':'MayhemResearch/0.2'}),timeout=45) as response:
-            return response.read()
+        def attempt():
+            with opener.open(Request(BASE+path,headers={'User-Agent':'MayhemResearch/0.2'}),timeout=45) as response:
+                return response.read()
+        return retrying(attempt,'aramgg')
     config_bytes=public('config.json');config=json.loads(config_bytes)
     release=config['dataVersion']
     if not re.fullmatch(r'[0-9.]+',release):raise ValueError('Unexpected release identity')
@@ -80,10 +85,13 @@ def main():
         if cost:headers['Authorization']='Bearer '+key
         last_request=time.monotonic()
         if public_payload is None:
-            try:
+            def attempt():
                 with opener.open(Request(BASE+remote,headers=headers),timeout=60) as response:
-                    payload=response.read()
-                    credits={h:response.headers.get(h) for h in ('x-credits-cost','x-credits-used-today','x-credits-daily','x-credits-remaining')}
+                    return response.read(),{h:response.headers.get(h) for h in ('x-credits-cost','x-credits-used-today','x-credits-daily','x-credits-remaining')}
+            try:
+                # Upstream failures (5xx) refund the reserved credit per the API docs; 401/429 stop.
+                # A timeout may already have been charged, so paid requests repeat only on 5xx.
+                payload,credits=retrying(attempt,'aramgg',retry_on=server_error if cost else transient)
             except HTTPError as error:
                 raise RuntimeError(f'HTTP {error.code} for {remote}; credential omitted') from None
         else:payload=public_payload;credits={}

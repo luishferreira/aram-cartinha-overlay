@@ -39,6 +39,7 @@ for path in (ROOT, ROOT/'tools/data'):
 
 from mayhem_data.fetch import SEED_FILES, SEED_PATTERNS  # noqa: E402
 from tools.release.publish_data import GitHub  # noqa: E402
+from tools.data.daily import ITEM_OUTPUTS, LAST_GOOD, REFRESH, SOURCE_RECORD  # noqa: E402
 
 STATE_REPOSITORY = os.environ.get('DATA_STATE_REPOSITORY', 'luishferreira/aram-cartinha-data-state')
 ASSET = 'state.tar.gz'
@@ -47,7 +48,10 @@ ASSET_LIMIT = 2*1024**3 - 1  # GitHub release asset limit
 # Beyond the intake seed: the pinned launcher assets derive_patch_candidate copies, and the
 # LemonNation page list refresh_item_references reads from the 2026-11-06 audit.
 EXTRA_PATTERNS = ['research/launcher-assets/current.json', 'research/launcher-assets/*/**/*',
-                  'research/item-sources/2026-11-06/manifest.json']
+                  'research/item-sources/2026-11-06/manifest.json',
+                  # Fallbacks of the daily job: last good item references, and when each source
+                  # was last collected with which patch labels.
+                  LAST_GOOD+'/**/*', SOURCE_RECORD]
 # Versioned in Git: the checkout's copy always wins, so a commit reaches the next run.
 VERSIONED = ['data/config/*.json', 'data/item-sets/export-exclusions.json']
 NAME = re.compile(r'daily-\d{8}-\d{4}|bootstrap-\d{8}-\d{4}')
@@ -100,6 +104,18 @@ def state_files(root, project=ROOT):
     for pattern in EXTRA_PATTERNS:
         if not any(fnmatch.fnmatchcase(f, pattern.replace('**/', '*')) for f in found):
             collect(project, [pattern])
+    # A project that never ran the daily job keeps its item references in patch-refresh only:
+    # those are its last good ones. Only for the project itself, never for another folder.
+    if root.resolve() == Path(project).resolve():
+        for source, names in ITEM_OUTPUTS.items():
+            if any(f.startswith(f'{LAST_GOOD}/{names[0]}') for f in found):
+                continue
+            if all((root/REFRESH/n).exists() for n in names):
+                for n in names:
+                    origin = root/REFRESH/n
+                    for path in ([origin] if origin.is_file() else sorted(origin.rglob('*'))):
+                        if path.is_file() and not path.is_symlink():
+                            found[f'{LAST_GOOD}/{path.relative_to(root/REFRESH).as_posix()}'] = path
     for name in [*SEED_FILES, 'research/item-sources/2026-11-06/manifest.json']:
         if name not in found:
             if not (root/name).is_file():

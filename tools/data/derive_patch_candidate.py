@@ -25,7 +25,7 @@ def derive(root):
     report=read(root/'data/pipeline/runs'/run/'report.json')
     if not report['publishable']:raise ValueError('Candidate failed data validation')
     intake=read(root/'intake.json')
-    if intake['status']!='complete':raise ValueError('Public acquisition is incomplete')
+    if intake['status'] not in ('complete','partial'):raise ValueError('Public acquisition is incomplete')
     if not read(root/'research/aramgg-api/current.json').get('champion_sync_complete'):
         raise ValueError('ARAMGG acquisition is incomplete')
     for source in ('arammayhem','opgg','lemonnation'):

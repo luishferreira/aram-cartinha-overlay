@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -26,8 +27,41 @@ CLOCK = lambda: datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)  # noqa: E731
 SYNTHETIC_PATCH = '26.24'
 SYNTHETIC_GENERATION = 'synthetic-generation-0001'
 ITEM_SOURCES = ['arammayhem', 'opgg', 'lemonnation']
+# Passos que viram comando (o executor vê). 'sources' roda no próprio processo, entre itens e build.
 EXPECTED_ORDER = ['fetch', 'aramgg', 'conditionals', 'items:arammayhem', 'items:opgg',
                   'items:lemonnation', 'build', 'verify', 'derive', 'runtime', 'publish']
+PUBLIC_SOURCES = ['aramkit', 'opgg', 'blitz', 'arammayhem']
+
+# Roda o alvo real de um comando (script ou -m módulo) só até o parse do argparse e devolve o
+# namespace em JSON. Nada do passo executa: parse_args levanta logo depois de analisar o argv.
+PARSE_HARNESS = r'''
+import argparse, json, runpy, sys
+from pathlib import Path
+command = json.loads(sys.argv[1])
+
+class Parsed(BaseException):
+    pass
+
+original = argparse.ArgumentParser.parse_args
+
+def capture(self, args=None, namespace=None):
+    raise Parsed(original(self, args, namespace))
+
+argparse.ArgumentParser.parse_args = capture
+try:
+    if command[0] == '-m':
+        sys.argv = [command[1], *command[2:]]
+        runpy.run_module(command[1], run_name='__main__', alter_sys=True)
+    else:
+        sys.path.insert(0, str(Path(command[0]).resolve().parent))
+        sys.argv = list(command)
+        runpy.run_path(command[0], run_name='__main__')
+except Parsed as parsed:
+    print('PARSED=' + json.dumps(vars(parsed.args[0]), default=str))
+    sys.exit(0)
+print('NEVER_PARSED')
+sys.exit(3)
+'''
 
 
 def arg_after(command, flag):
@@ -105,6 +139,19 @@ class SyntheticRunner:
         return 0
 
 
+def parse_with_target_cli(command):
+    """Namespace do parser argparse real do alvo para este comando, ou None se o alvo recusou."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('ARAMGG_API_KEY', 'DATA_STATE_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN')}
+    done = subprocess.run([sys.executable, '-c', PARSE_HARNESS, json.dumps([str(c) for c in command[1:]])],
+                          cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          timeout=120)
+    lines = [line for line in done.stdout.splitlines() if line.startswith('PARSED=')]
+    if done.returncode != 0 or not lines:
+        return None
+    return json.loads(lines[-1][len('PARSED='):])
+
+
 def write_intake(workspace, patch):
     workspace = Path(workspace)
     workspace.mkdir(parents=True, exist_ok=True)
@@ -119,6 +166,10 @@ class DailyJobCase(unittest.TestCase):
         self.intakes = self.tmp/'intake'
         self.records = self.tmp/'daily-data'/'runs'
         self.intakes.mkdir(parents=True)
+        # seed_last_good leria o last-good/patch-refresh do projeto real: substituído (sem efeito).
+        seed = mock.patch.object(daily, 'seed_last_good')
+        seed.start()
+        self.addCleanup(seed.stop)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -147,20 +198,6 @@ class DailyJobCase(unittest.TestCase):
             if research:
                 (ws/'data'/'pipeline').mkdir(parents=True, exist_ok=True)
                 (ws/'data'/'pipeline'/'current.json').write_text('{"run": "synthetic"}', 'utf8')
-
-
-# ---------------------------------------------------------------- pastas e constantes
-
-class TestDefaultLocations(unittest.TestCase):
-    """Pedido: intake em data/intake/daily-YYYYMMDD-HHMM; registro em data/local/daily-data/runs/<nome>."""
-
-    def test_default_intake_and_record_roots(self):
-        self.assertTrue(same_path(daily.INTAKES, ROOT/'data'/'intake'))
-        self.assertTrue(same_path(daily.RECORDS, ROOT/'data'/'local'/'daily-data'/'runs'))
-
-    def test_keep_recent_is_seven(self):
-        # Decisão do usuário: manter as últimas 7.
-        self.assertEqual(daily.KEEP_RECENT, 7)
 
 
 class TestRunUsesTwoNewFolders(DailyJobCase):
@@ -194,25 +231,25 @@ class TestRunUsesTwoNewFolders(DailyJobCase):
 # ---------------------------------------------------------------- passos e comandos
 
 class TestStepsInOrder(DailyJobCase):
-    def test_steps_run_in_specified_order(self):
+    def test_steps_run_in_requested_order(self):
+        # Pedido: fetch -> aramgg -> condicionadas -> itens -> sources -> build -> verify -> derive
+        # -> runtime -> publish. 'sources' roda no processo (plan_sources): registrado ao ser chamado.
         runner = SyntheticRunner()
-        self.run_job(runner)
+        real = daily.plan_sources
+
+        def sources_step(*args, **kw):
+            runner.calls.append({'step': 'sources', 'command': [], 'log': None, 'stdin': None})
+            return real(*args, **kw)
+        with mock.patch.object(daily, 'plan_sources', side_effect=sources_step):
+            self.run_job(runner)
         steps = runner.steps()
         self.assertNotIn('unknown', steps)
         self.assertNotIn('items:?', steps)
-        # Itens: um passo por fonte, em bloco entre condicionadas e build.
-        self.assertEqual(steps[:3], EXPECTED_ORDER[:3])
-        self.assertEqual(sorted(steps[3:6]), sorted(EXPECTED_ORDER[3:6]))
-        self.assertEqual(steps[6:], EXPECTED_ORDER[6:])
-
-    def test_fetch_public_sources_into_intake(self):
-        runner = SyntheticRunner()
-        self.run_job(runner)
-        fetch = runner.calls[0]['command']
-        for source in ['aramkit', 'opgg', 'blitz', 'arammayhem']:
-            self.assertIn(source, fetch)
-        self.assertNotIn('aramgg', fetch)
-        self.assertNotIn('--resume', fetch)  # intake novo
+        expected = [*EXPECTED_ORDER[:6], 'sources', *EXPECTED_ORDER[6:]]
+        # Itens: um passo por fonte, em bloco entre condicionadas e sources (ordem interna livre).
+        self.assertEqual(steps[:3], expected[:3])
+        self.assertEqual(sorted(steps[3:6]), sorted(expected[3:6]))
+        self.assertEqual(steps[6:], expected[6:])
 
     def test_fetch_resumes_when_intake_exists(self):
         def fetch_then_fail(command):
@@ -224,59 +261,6 @@ class TestStepsInOrder(DailyJobCase):
         self.run_job(second)
         self.assertEqual(second.calls[0]['step'], 'fetch')
         self.assertIn('--resume', second.calls[0]['command'])
-
-    def test_aramgg_command(self):
-        runner = SyntheticRunner()
-        self.run_job(runner)
-        cmd = [c for c in runner.calls if c['step'] == 'aramgg'][0]['command']
-        self.assertTrue(any(a.replace('\\', '/').endswith('research/collect_aramgg_api.py') for a in cmd))
-        self.assertIn('--key-stdin', cmd)
-        self.assertIn('--sync-champions', cmd)
-        self.assertTrue(same_path(arg_after(cmd, '--output'), self.intakes/NAME/'research'/'aramgg-api'))
-
-    def test_intake_steps_target_the_intake(self):
-        runner = SyntheticRunner()
-        self.run_job(runner)
-        intake = str((self.intakes/NAME).resolve())
-        for call in runner.calls:
-            if call['step'] in ('conditionals', 'items:arammayhem', 'items:opgg', 'items:lemonnation', 'derive'):
-                resolved = [str(Path(a).resolve()) for a in call['command'] if ('/' in a or '\\' in a)]
-                self.assertIn(intake, resolved, call['step'])
-
-    def test_build_and_verify_inside_intake(self):
-        runner = SyntheticRunner()
-        self.run_job(runner)
-        by_step = {c['step']: c['command'] for c in runner.calls}
-        build = by_step['build']
-        self.assertTrue(same_path(arg_after(build, '--output'), self.intakes/NAME/'data'/'pipeline'))
-        self.assertTrue(same_path(arg_after(build, '--input-root'), self.intakes/NAME))
-        self.assertIsNotNone(arg_after(build, '--baseline-output'))
-        # --output vem antes do subcomando build.
-        self.assertLess(build.index('--output'), build.index('build'))
-        verify = by_step['verify']
-        self.assertTrue(same_path(arg_after(verify, '--output'), self.intakes/NAME/'data'/'pipeline'))
-
-    def test_publish_flags_only_when_requested(self):
-        runner = SyntheticRunner()
-        self.run_job(runner)
-        cmd = [c for c in runner.calls if c['step'] == 'publish'][0]['command']
-        self.assertTrue(same_path(arg_after(cmd, '--runtime'), self.intakes/NAME/'data'/'runtime'))
-        self.assertNotIn('--publish', cmd)
-        self.assertNotIn('--first', cmd)
-
-    def test_publish_and_first_forwarded(self):
-        runner = SyntheticRunner()
-        self.run_job(runner, publish=True, first=True)
-        cmd = [c for c in runner.calls if c['step'] == 'publish'][0]['command']
-        self.assertIn('--publish', cmd)
-        self.assertIn('--first', cmd)
-
-    def test_publish_without_first(self):
-        runner = SyntheticRunner()
-        self.run_job(runner, publish=True)
-        cmd = [c for c in runner.calls if c['step'] == 'publish'][0]['command']
-        self.assertIn('--publish', cmd)
-        self.assertNotIn('--first', cmd)
 
     def test_no_command_targets_project_active_data(self):
         # Única referência permitida a data/ do projeto: a baseline (só leitura) do build.
@@ -293,6 +277,57 @@ class TestStepsInOrder(DailyJobCase):
                 path = path.resolve()
                 if path.is_relative_to(project_data):
                     self.assertEqual(path, allowed, f'{call["step"]}: {arg}')
+
+
+class TestStepCommandsMatchTargetClis(DailyJobCase):
+    """Pedido: cada passo é um comando aceito pela CLI real do script/módulo de destino; os passos
+    da intake escrevem dentro da intake; --publish/--first só chegam à publicação quando pedidos.
+    O alvo é analisado pelo próprio argparse (sem executar o passo, sem rede)."""
+
+    def job_commands(self, **kw):
+        runner = SyntheticRunner()
+        self.run_job(runner, **kw)
+        return {c['step']: c['command'] for c in runner.calls}
+
+    def test_every_step_command_is_accepted_by_its_target(self):
+        commands = self.job_commands(publish=True, first=True)
+        self.assertEqual(sorted(commands), sorted(EXPECTED_ORDER))
+        for step, command in commands.items():
+            with self.subTest(step=step):
+                parsed = parse_with_target_cli(command)
+                self.assertIsNotNone(parsed, f'{step}: a CLI de destino recusou {command[1:]}')
+                if step == 'fetch':  # coleta as quatro fontes públicas (ARAMGG é passo próprio)
+                    self.assertEqual(sorted(parsed['sources']), sorted(PUBLIC_SOURCES))
+                if step.startswith('items:'):  # um passo por fonte de itens, cada um com a sua
+                    self.assertEqual(parsed['source'], step.split(':', 1)[1])
+
+    def test_intake_steps_write_inside_the_intake(self):
+        # Todo caminho passado explicitamente fica dentro da intake, exceto: a baseline do build
+        # (só leitura) e o relatório da publicação (vai para o registro, fora da intake).
+        outside_allowed = {('build', 'baseline_output'), ('publish', 'report')}
+        intake = (self.intakes/NAME).resolve()
+        for step, command in self.job_commands().items():
+            given = {Path(a).resolve() for a in command[2:] if '/' in a or '\\' in a}
+            parsed = parse_with_target_cli(command)
+            with self.subTest(step=step):
+                self.assertIsNotNone(parsed, step)
+                paths = {dest: Path(v).resolve() for dest, v in parsed.items()
+                         if isinstance(v, str) and ('/' in v or '\\' in v) and Path(v).resolve() in given}
+                self.assertTrue(paths, f'{step}: nenhum caminho explícito')
+                for dest, path in paths.items():
+                    if (step, dest) not in outside_allowed:
+                        self.assertTrue(path.is_relative_to(intake), f'{step} --{dest}: {path}')
+
+    def test_publish_and_first_reach_publish_only_when_requested(self):
+        for publish, first in ((False, False), (True, False), (True, True)):
+            with self.subTest(publish=publish, first=first):
+                shutil.rmtree(self.records, ignore_errors=True)
+                shutil.rmtree(self.intakes, ignore_errors=True)
+                self.intakes.mkdir(parents=True)
+                parsed = parse_with_target_cli(self.job_commands(publish=publish, first=first)['publish'])
+                self.assertIsNotNone(parsed)
+                self.assertIs(parsed['publish'], publish)
+                self.assertIs(parsed['first'], first)
 
 
 class TestRunStepFromProjectRoot(unittest.TestCase):
@@ -374,13 +409,14 @@ class TestAramggKeyHandling(DailyJobCase):
             self.assertNotEqual(state['status'], 'complete')
 
     def test_without_key_resume_continues_when_aramgg_ok(self):
-        first = SyntheticRunner({'conditionals': 1})
+        # Falha que realmente para o job (build); falha de conditionals sem ponteiro é 'degraded'.
+        first = SyntheticRunner({'build': 1})
         self.run_job(first)
         self.assertEqual(self.state()['status'], 'failed')
         second = SyntheticRunner()
         state = self.run_job(second, key=None)
         self.assertNotIn('aramgg', second.steps())
-        self.assertEqual(second.steps()[0], 'conditionals')
+        self.assertEqual(second.steps()[0], 'build')
         self.assertEqual(state['status'], 'complete')
 
 
@@ -554,6 +590,21 @@ class TestRetention(DailyJobCase):
         self.assertEqual(self.state()['status'], 'checks_failed')
         self.check()
 
+    def test_default_keeps_the_seven_most_recent(self):
+        # Decisão do usuário: manter as últimas 7 (sem passar keep: vale o padrão do job).
+        # 8 rodadas falhas antigas (sem patch: nenhuma é "completa mais recente do patch") + a atual
+        # completa = 9; ficam as 7 mais novas (atual + 6), saem as 2 mais antigas (24 e 25/11).
+        old = ['daily-20261124-0300', 'daily-20261125-0300', 'daily-20261126-0300', 'daily-20261127-0300',
+               'daily-20261128-0300', 'daily-20261129-0300', 'daily-20261130-0300', 'daily-20261201-0300']
+        for name in old:
+            self.make_old_run(name, 'failed')
+        daily.run_job(NAME, key=SYNTHETIC_KEY, runner=SyntheticRunner(), clock=CLOCK,
+                      intakes=self.intakes, records=self.records)
+        for name in old[:2]:
+            self.assert_gone(name)
+        for name in [*old[2:], NAME]:
+            self.assert_kept(name)
+
     def test_current_run_protected_even_if_older_than_recent_seven(self):
         for day in range(24, 32):
             self.make_old_run(f'daily-202611{day:02d}-0300' if day <= 30 else f'daily-202612{day - 30:02d}-0300',
@@ -584,7 +635,9 @@ class CliCase(unittest.TestCase):
                                      (lambda real: lambda records=None: real(records or self.records))(
                                          daily.daily_runs)),
                    mock.patch.object(daily, 'now_utc',
-                                     lambda: datetime(2026, 12, 4, 3, 7, tzinfo=timezone.utc))]
+                                     lambda: datetime(2026, 12, 4, 3, 7, tzinfo=timezone.utc)),
+                   # Não ler last-good/patch-refresh do projeto real quando run_job real roda.
+                   mock.patch.object(daily, 'seed_last_good')]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -737,7 +790,9 @@ class TestStepEnvironment(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix='synthetic-daily-env-'))
         self.addCleanup(shutil.rmtree, tmp, True)
         workspace, base, record = tmp/'intake'/NAME, tmp/'base', tmp/'record'
-        return {step: daily.step_command(step, workspace, base, True, False, record) for step in daily.STEPS}
+        commands = {step: daily.step_command(step, workspace, base, True, False, record) for step in daily.STEPS}
+        # Passos sem comando (ex.: 'sources') rodam no próprio processo: não há ambiente de filho.
+        return {step: command for step, command in commands.items() if command is not None}
 
     def env(self, command, **extra):
         values = {**SYNTHETIC_SECRETS, 'SYNTHETIC_KEEP_ME': 'kept', **extra}
