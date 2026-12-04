@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git tag:*)",
+      "Bash(gh release:*)",
+      "Bash(python tools/data/pipeline.py build:*)",
+      "Bash(python -m tools.release.data_pack build:*)",
+      "Bash(python tools/data/activate_patch_candidate.py:*)",
+      "Bash(python research/collect_aramgg_api.py:*)",
+      "Bash(python -m tools.release.build_windows:*)",
+      "PowerShell(git commit:*)",
+      "PowerShell(git push:*)",
+      "PowerShell(git tag:*)",
+      "PowerShell(gh release:*)",
+      "PowerShell(python tools/data/pipeline.py build:*)",
+      "PowerShell(python -m tools.release.data_pack build:*)",
+      "PowerShell(python tools/data/activate_patch_candidate.py:*)",
+      "PowerShell(python research/collect_aramgg_api.py:*)",
+      "PowerShell(python -m tools.release.build_windows:*)"
+    ]
+  }
+}

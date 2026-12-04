@@ -82,6 +82,7 @@ Cuidado:
 ## Convenções de código e Git
 
 - Mudança de comportamento exige teste `unittest`. Fixtures sintéticas devem ser nomeadas como sintéticas; regressões de snapshot usam dados históricos versionados.
+- **Quem implementa não escreve os testes de comportamento.** Delegar ao subagente `test-writer` (`.claude/agents/`), passando o comportamento esperado e a área, não o diff. Ele deriva expectativas das regras/docs e grava `tests/test_spec_*.py`; teste de spec falhando é possível bug, não teste a corrigir. Fluxo por parte de um desenvolvimento: implementar → `rules-reviewer` (diff × regras, antes dos testes; corrigir o que apontar) → `test-writer`. A suíte completa roda pelo `test-runner` só quando a feature inteira termina, não entre partes. `data-auditor` (dados, só leitura) roda sempre que os dados são atualizados: job diário, ativação e publicação. `.claude/settings.json` pede confirmação para commit/push/tag/release, `pipeline.py build`, `data_pack build`, ativação de candidata e coleta ARAMGG.
 - Muitos testes dependem de dados locais (ignorados pelo Git); um clone limpo não tem a base completa.
 - Conferir `.gitignore` e `git status` antes de qualquer commit: pesquisa, dados de usuário/QA, logs, capturas, chaves, SQLite e instaladores não entram no Git. Ver `docs/repository-files.md`.
 - Commits: Conventional Commits em inglês (`fix: ...`, `feat: ...`, `chore: ...`).
