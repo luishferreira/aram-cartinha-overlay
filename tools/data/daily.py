@@ -17,6 +17,12 @@ in a new isolated intake data/intake/daily-<UTC time>/, never in the project's a
 The job's own record (state, step logs, publish report) is data/local/daily-data/runs/<name>/,
 outside the intake, because pipeline.py fetch creates the intake folder itself.
 
+--only aramgg (manual, when ARAMGG is what failed): the public sources, conditional builds and
+item references are not collected; the intake keeps the data of the last published run (from
+the project or the restored cloud state), declared stale with their own dates, and only ARAMGG
+is collected; the same build, checks and publication follow. If ARAMGG does not complete there
+is nothing new and nothing is built.
+
 A new patch is not special: the publish checks decide. Nothing here activates data in the
 project, changes an installed app or commits anything.
 
@@ -54,6 +60,10 @@ STEPS = ['fetch', 'aramgg', 'conditionals', *[f'items:{s}' for s in ITEM_SOURCES
          'build', 'verify', 'derive', 'runtime', 'publish']
 # Steps whose failure keeps that source's last good data instead of stopping the job.
 SOURCE_STEPS = {'aramgg', 'conditionals', *[f'items:{s}' for s in ITEM_SOURCES]}
+# Steps an ARAMGG-only run does not collect (they keep the last published data).
+ONLY_ARAMGG_SKIPS = {'conditionals', *[f'items:{s}' for s in ITEM_SOURCES]}
+MODES = ('aramgg',)
+RESTORED = 'data/local/daily-data/restored-state.json'   # written by ci_state restore
 PIPELINE_SOURCES = ['aramkit', 'opgg', 'blitz', 'arammayhem', 'aramgg']
 # A patch change is read only from the same source's own label (16.xx and 26.xx are never
 # compared with each other): ARAMKit's, else Blitz's.
@@ -98,11 +108,18 @@ def job_state(record):
 
 
 def intake_patch(workspace):
-    """The ARAMKit patch label of a daily intake, as published (None when unknown)."""
+    """The ARAMKit patch label of a daily intake, as published (None when unknown): from today's
+    collection, else from the ARAMKit release the intake kept (its own label, as import_aramkit
+    reads it)."""
     try:
         return read(Path(workspace)/'intake.json')['completed']['aramkit'].get('patch')
     except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        release = aramkit_release(workspace)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
         return None
+    return release.split('-')[0] if release else None
 
 
 def baseline(intakes=INTAKES, records=RECORDS, project=ROOT):
@@ -137,10 +154,11 @@ def retention(intakes=INTAKES, records=RECORDS, keep=KEEP_RECENT, protect=()):
     return removed
 
 
-def step_command(step, workspace, base, publish, first, record):
+def step_command(step, workspace, base, publish, first, record, only=None):
     python = sys.executable
     if step == 'fetch':
-        command = [python, 'tools/data/pipeline.py', 'fetch', '--sources', *PUBLIC_SOURCES,
+        sources = [] if only == 'aramgg' else PUBLIC_SOURCES
+        command = [python, 'tools/data/pipeline.py', 'fetch', '--sources', *sources,
                    '--workspace', str(workspace), '--isolate-sources']
         return command+(['--resume'] if (workspace/'intake.json').exists() else [])
     if step == 'aramgg':
@@ -239,6 +257,32 @@ def seed_last_good(workspace, project=ROOT, previous=None):
                 (workspace/SOURCE_RECORD).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(origin/SOURCE_RECORD, workspace/SOURCE_RECORD)
                 break
+
+
+def aramgg_snapshot(workspace):
+    """The complete ARAMGG snapshot the intake points to (None when none)."""
+    try:
+        return read(Path(workspace)/'research/aramgg-api/current.json').get('snapshot')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def check_only_seed(project=ROOT, fetcher=None):
+    """An ARAMGG-only run republishes the other sources from the checkout, so before publishing
+    it must hold the state of the newest published pack (restored from the cloud): otherwise an
+    older pack's data would come back without any check noticing."""
+    from tools.release.publish_data import published_index, fetch
+    marker = Path(project)/RESTORED
+    if not marker.exists():
+        raise SystemExit('An ARAMGG-only publication needs the state restored from the cloud '
+                         '(ci_state restore); run it from the workflow.')
+    restored = read(marker).get('runtime_generation')
+    packs = (published_index(fetcher or fetch) or {}).get('packs') or []
+    newest = packs[0].get('generation') if packs else None
+    if not restored or restored != newest:
+        raise SystemExit(f'The restored state (pack {restored}) is not the newest published pack ({newest}); '
+                         'nothing was collected.')
+    return newest
 
 
 def previous_intake(state, intakes=INTAKES):
@@ -348,10 +392,18 @@ def plan_sources(workspace, state, name, clock=now_utc):
         raise RuntimeError('Item references stale after a patch change: '+', '.join(sorted(blocked))
                            +'. Resume when the source answers again.')
     collected = clock().isoformat()
+    kept = {x: ((record.get(x) or {}).get('reference') or {}).get(x) for x in REFERENCE_SOURCES
+            if x not in fresh and x not in excluded}
+    kept = {k: v for k, v in kept.items() if v}
     for source in [*fresh, *fresh_items]:
         # Only today's labels: an older label would date this collection to a previous patch.
-        # With no reference source today the patch is unknown, and unknown never excludes.
-        record[source] = {'collected_at': collected, 'run': name, 'reference': labels}
+        # With no reference source refreshed today (ARAMGG-only run), the labels of the reference
+        # data kept in this same pack, each from its own source; marked as such.
+        if labels:
+            record[source] = {'collected_at': collected, 'run': name, 'reference': labels}
+        else:
+            record[source] = {'collected_at': collected, 'run': name, 'reference': kept,
+                              'reference_from': 'kept_sources'}
     write(workspace/SOURCE_RECORD, record)
     intake['excluded_sources'] = excluded
     intake['stale_sources'] = stale
@@ -361,18 +413,34 @@ def plan_sources(workspace, state, name, clock=now_utc):
 
 
 def run_job(name, key=None, publish=False, first=False, runner=run_step, clock=now_utc,
-            intakes=INTAKES, records=RECORDS, keep=KEEP_RECENT):
+            intakes=INTAKES, records=RECORDS, keep=KEEP_RECENT, only=None):
     """Run (or continue) every step of one daily run; its record keeps each outcome."""
+    if only not in (None, *MODES):
+        raise ValueError('Unknown mode: '+str(only))
     workspace, record = Path(intakes)/name, Path(records)/name
     state = job_state(record) or {'started_at': clock().isoformat(), 'steps': {}, 'status': 'running',
                                   'published': False}
     # The research baseline is fixed when the run starts, so a resumed run compares the same way.
     state.setdefault('baseline', str(baseline(intakes, records)))
+    # The mode is fixed when the run starts, so a resume continues the same kind of run.
+    only = state.setdefault('only', only)
     state.update(status='running', publish_requested=publish)
     state.pop('failed_step', None)
     write(record/'daily.json', state)
     for step in STEPS:
-        if state['steps'].get(step, {}).get('status') in ('ok', 'degraded'):
+        if state['steps'].get(step, {}).get('status') in ('ok', 'degraded', 'skipped'):
+            continue
+        if only == 'aramgg' and step in ONLY_ARAMGG_SKIPS:
+            # Not collected: the last published data stays (item references from last-good).
+            at = clock().isoformat()
+            if step.startswith('items:') and not copy_item_outputs(step.split(':', 1)[1], workspace/LAST_GOOD,
+                                                                   workspace/REFRESH):
+                state['steps'][step] = {'status': 'failed', 'started_at': at, 'finished_at': at,
+                                        'error': 'No last good item references to keep'}
+                state.update(status='failed', failed_step=step, finished_at=at)
+                return finish(state, name, intakes, records, keep)
+            state['steps'][step] = {'status': 'skipped', 'started_at': at, 'finished_at': at}
+            write(record/'daily.json', state)
             continue
         if step == 'sources':
             started = clock().isoformat()
@@ -389,25 +457,33 @@ def run_job(name, key=None, publish=False, first=False, runner=run_step, clock=n
             continue
         if step == 'aramgg' and not key:
             raise SystemExit('The ARAMGG step needs the key (--aramgg-key-prompt or --aramgg-key-stdin).')
-        command = step_command(step, workspace, state['baseline'], publish, first, record)
+        command = step_command(step, workspace, state['baseline'], publish, first, record, only)
         started = clock().isoformat()
         log = record/'logs'/(step.replace(':', '-')+'.log')
         if step == 'publish':
             # publish_data writes its report only when it ran to the end; a stale one must not count.
             (record/'publish.json').unlink(missing_ok=True)
+        if step == 'aramgg' and only == 'aramgg':
+            state.setdefault('aramgg_before', aramgg_snapshot(workspace))
         code = runner(command, log, key+'\n' if step == 'aramgg' else None)
         state['steps'][step] = {'status': 'ok' if code == 0 else 'failed', 'exit_code': code,
                                 'started_at': started, 'finished_at': clock().isoformat(),
                                 'log': str(log.relative_to(record))}
         if step == 'fetch' and code == 0:
             seed_last_good(workspace, previous=previous_intake(state, intakes))
+        if step == 'aramgg' and only == 'aramgg' and code == 0 and aramgg_snapshot(workspace) == state['aramgg_before']:
+            # The published pack already has this ARAMGG snapshot: nothing new to build or publish.
+            state.update(status='unchanged', finished_at=clock().isoformat())
+            return finish(state, name, intakes, records, keep)
         if step.startswith('items:'):
             source = step.split(':', 1)[1]
             if code == 0:
                 copy_item_outputs(source, workspace/REFRESH, workspace/LAST_GOOD)
             elif copy_item_outputs(source, workspace/LAST_GOOD, workspace/REFRESH):
                 code = None  # fell back to the last good references
-        elif step in SOURCE_STEPS and code != 0 and (step != 'conditionals' or conditionals_match(workspace)):
+        elif step in SOURCE_STEPS and code != 0 and not (only == 'aramgg' and step == 'aramgg') \
+                and (step != 'conditionals' or conditionals_match(workspace)):
+            # In an ARAMGG-only run, ARAMGG is the run: its failure stays 'failed' and --resume retries.
             # ARAMGG and the conditional builds publish their pointer only after a complete
             # acquisition, so the intake still points to the last good data. Conditional builds
             # of an older ARAMKit release cannot be kept: that failure stays and --resume retries.
@@ -469,6 +545,8 @@ def main():
     parser.add_argument('--publish', action='store_true', help='Upload the pack when every publish check passes')
     parser.add_argument('--first', action='store_true', help='Pass --first to publish_data (first publication only)')
     parser.add_argument('--resume', action='store_true', help='Continue the newest unfinished daily intake')
+    parser.add_argument('--only', choices=MODES,
+                        help='aramgg: collect only ARAMGG, keeping the last published data of the other sources')
     key_group = parser.add_mutually_exclusive_group()
     key_group.add_argument('--aramgg-key-prompt', action='store_true', help='Read the ARAMGG key with hidden input')
     key_group.add_argument('--aramgg-key-stdin', action='store_true', help='Read the ARAMGG key from stdin (CI)')
@@ -485,6 +563,10 @@ def main():
             if not unfinished:
                 raise SystemExit('No unfinished daily run to resume.')
             name = unfinished[-1]
+            stored = (job_state(RECORDS/name) or {}).get('only')
+            if args.only and args.only != stored:
+                raise SystemExit(f'{name} is a run of mode {stored!r}; resume it without --only or with the same mode.')
+            args.only = stored
         else:
             name = f'daily-{now_utc():%Y%m%d-%H%M}'
             if (INTAKES/name).exists() or (RECORDS/name).exists():
@@ -494,10 +576,12 @@ def main():
         key = None if done else read_key(args.aramgg_key_prompt, args.aramgg_key_stdin)
         if not done and not key:
             raise SystemExit('The ARAMGG key is required (--aramgg-key-prompt or --aramgg-key-stdin).')
+        if args.only == 'aramgg' and args.publish:
+            check_only_seed()
         print(f'Daily data job: data/intake/{name}', flush=True)
-        state = run_job(name, key, args.publish, args.first)
+        state = run_job(name, key, args.publish, args.first, only=args.only)
         sources = state.get('sources') or {}
-        summary = {'intake': name, 'status': state['status'], 'failed_step': state.get('failed_step'),
+        summary = {'intake': name, 'only': state.get('only'), 'status': state['status'], 'failed_step': state.get('failed_step'),
                    'degraded': state.get('degraded', []), 'stale_sources': sources.get('stale', []),
                    'excluded_sources': sorted(sources.get('excluded') or {}),
                    'public_failures': sorted(sources.get('public_failures') or {}),
@@ -505,7 +589,7 @@ def main():
                    'patch': state.get('patch'), 'removed': state.get('retention_removed', [])}
         write(STATE/'latest.json', summary)
         print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
-        return 0 if state['status'] == 'complete' else 1
+        return 0 if state['status'] in ('complete', 'unchanged') else 1
     finally:
         lock.unlink(missing_ok=True)
 

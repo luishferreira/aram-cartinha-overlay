@@ -88,6 +88,8 @@ A chave não deve ser colocada em argumentos, código ou arquivos. Não há agen
 
 Falhas (job diário, 04/12/2026): erros de rede/5xx em chamadas públicas são repetidos; nas pagas, só 5xx (timeout pode ter sido cobrado), até 3 tentativas. Um campeão com 5xx persistente é pulado e a coleta segue, mas o snapshot não é publicado (`current.json` só muda com todos os campeões) e o passo falha no fim; a próxima rodada na mesma release paga só o que falta (a pasta parcial vai no estado da nuvem quando a rodada publica). Três campeões seguidos ou dez no total com 5xx indicam serviço fora: a coleta para. 401, 403, 429, rede e falta de créditos param na hora. Enquanto isso o pacote usa o último snapshot completo, declarado em `stale_sources` com a data de confirmação dele (`release_rechecked_at`).
 
+Rodada só ARAMGG (manual, input `only_aramgg` do workflow "Daily data", ou `python -m tools.data.daily --only aramgg`): não coleta fontes públicas, condicionais nem referências de itens; usa os dados do último pacote publicado (estado restaurado da nuvem), declarados em `stale_sources` com as datas deles, coleta só a ARAMGG e segue o mesmo build, checagens e publicação. Para publicar, o estado restaurado tem que ser o do pacote mais novo do `data-index.json` (senão para sem coletar). Se a ARAMGG não completar, a rodada falha e `--resume` tenta de novo; se o snapshot completo for o mesmo do pacote publicado, termina como `unchanged`, sem publicar. Limite: uma falha que não é 5xx (429, rede, créditos) numa rodada que não publica perde os arquivos pagos daquele runner.
+
 Auditoria offline e publicação:
 
 ```powershell

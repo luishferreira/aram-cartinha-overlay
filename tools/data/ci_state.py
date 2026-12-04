@@ -43,6 +43,7 @@ from tools.data.daily import ITEM_OUTPUTS, LAST_GOOD, REFRESH, SOURCE_RECORD  # 
 
 STATE_REPOSITORY = os.environ.get('DATA_STATE_REPOSITORY', 'luishferreira/aram-cartinha-data-state')
 ASSET = 'state.tar.gz'
+RESTORED = 'data/local/daily-data/restored-state.json'
 KEEP_RECENT = 7
 ASSET_LIMIT = 2*1024**3 - 1  # GitHub release asset limit
 # Beyond the intake seed: the pinned launcher assets derive_patch_candidate copies, and the
@@ -302,6 +303,12 @@ def main():
         result = save(ROOT, f'bootstrap-{datetime.now(timezone.utc):%Y%m%d-%H%M}', {'source': 'project'})
     elif args.command == 'restore':
         state = restore(args.root)
+        # Which published pack this checkout now holds: an ARAMGG-only run republishes the
+        # other sources from here, so it checks this is still the newest published pack.
+        marker = Path(args.root)/RESTORED
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({k: v for k, v in state.items() if k != 'files'}, ensure_ascii=False, indent=2),
+                          encoding='utf-8')
         result = {'restored': state['name'], 'files': len(state['files']), 'research_run': state['research_run']}
     else:
         intake = args.intake.resolve()

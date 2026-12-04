@@ -18,6 +18,10 @@ on:
         description: First publication only (nothing published to compare with)
         type: boolean
         default: false
+      only_aramgg:
+        description: Collect only ARAMGG (the other sources keep the last published data)
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # the data-latest release of this repository
@@ -51,10 +55,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
           FIRST: ${{ github.event_name == 'workflow_dispatch' && inputs.first }}
+          ONLY_ARAMGG: ${{ github.event_name == 'workflow_dispatch' && inputs.only_aramgg }}
         run: |
           flags=""
           if [ "$PUBLISH" = "true" ]; then flags="$flags --publish"; fi
           if [ "$FIRST" = "true" ]; then flags="$flags --first"; fi
+          if [ "$ONLY_ARAMGG" = "true" ]; then flags="$flags --only aramgg"; fi
           key="$ARAMGG_API_KEY"; unset ARAMGG_API_KEY
           printf '%s\n' "$key" | python -m tools.data.daily --aramgg-key-stdin $flags
       - name: Save state of the published run

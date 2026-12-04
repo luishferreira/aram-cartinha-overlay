@@ -30,7 +30,8 @@ def main():
     bp.add_argument('--selection',choices=['filtered','unfiltered'],default='filtered')
     bp.add_argument('--limit',type=int,default=10);bp.add_argument('--offset',type=int,default=0)
     fetch=subs.add_parser('fetch',help='Refresh selected public source files in an isolated resumable input workspace')
-    fetch.add_argument('--sources',nargs='+',choices=['blitz','opgg','aramkit','arammayhem'],required=True)
+    # An empty list only creates the seeded workspace (daily job, ARAMGG-only run).
+    fetch.add_argument('--sources',nargs='*',choices=['blitz','opgg','aramkit','arammayhem'],required=True)
     fetch.add_argument('--workspace',type=Path,required=True)
     fetch.add_argument('--resume',action='store_true')
     fetch.add_argument('--isolate-sources',action='store_true',
