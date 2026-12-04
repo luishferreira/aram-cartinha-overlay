@@ -1,0 +1,36 @@
+# Part 0 of the daily data plan: can a GitHub runner reach every source? Publishes nothing.
+name: Data source probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/data-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-data.txt
+      - name: Probe sources
+        env:
+          ARAMGG_API_KEY: ${{ secrets.ARAMGG_API_KEY }}
+        run: |
+          if [ -n "$ARAMGG_API_KEY" ]; then
+            printf '%s\n' "$ARAMGG_API_KEY" | python tools/data/ci_probe.py --report probe-report.json --aramgg-key-stdin
+          else
+            python tools/data/ci_probe.py --report probe-report.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-report
+          path: probe-report.json
+          retention-days: 7
