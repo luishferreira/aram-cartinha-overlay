@@ -3,6 +3,11 @@
 Default: public docs/config and six diagnostic JSON requests (7 credits).
 --sync-champions: additionally cache raw files for every listed champion.
 Existing successful files are reused, with hashes verified against the manifest.
+A champion whose request keeps failing upstream (HTTP 5xx after the retries; the API refunds
+those credits) is skipped and the sync goes on, but the snapshot stays unpublished and the run
+fails at the end; a later run on the same release pays only for what is missing. Three champions
+in a row, or ten in total, mean the service is down: the sync stops there. Any other error
+(401, 403, 429, network, no credits) stops at once.
 """
 import argparse
 import hashlib
@@ -19,6 +24,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/data'))
 from mayhem_data.retry import retrying, server_error, transient  # noqa: E402
 
 BASE='https://data.dtodo.cn/api/v1/en/'
+MAX_CONSECUTIVE_UPSTREAM=3
+MAX_UPSTREAM=10
+
+
+class UpstreamError(RuntimeError):
+    """An HTTP 5xx answer that persisted after the retries (credential omitted)."""
 OUT=Path(__file__).parent/'aramgg-api'
 
 
@@ -93,7 +104,8 @@ def main():
                 # A timeout may already have been charged, so paid requests repeat only on 5xx.
                 payload,credits=retrying(attempt,'aramgg',retry_on=server_error if cost else transient)
             except HTTPError as error:
-                raise RuntimeError(f'HTTP {error.code} for {remote}; credential omitted') from None
+                kind=UpstreamError if error.code>=500 else RuntimeError
+                raise kind(f'HTTP {error.code} for {remote}; credential omitted') from None
         else:payload=public_payload;credits={}
         if key.encode() in payload:raise ValueError('Credential unexpectedly reflected in response; not saving it')
         if filename.endswith('.json'):json.loads(payload)
@@ -114,10 +126,22 @@ def main():
     if args.sync_champions:
         champions=json.loads((folder/'champions.json').read_text(encoding='utf-8'))['data']
         if not isinstance(champions,list):raise ValueError('Unexpected champion catalog shape')
+        failed=[];consecutive=0
         for index,champion in enumerate(champions,1):
             cid=int(champion['id'])
-            fetch(f'data/champion-augments/{cid}.json',f'champions/{cid}.json',1)
+            try:
+                fetch(f'data/champion-augments/{cid}.json',f'champions/{cid}.json',1)
+                consecutive=0
+            except UpstreamError as error:
+                failed.append(cid);consecutive+=1
+                print(f'Champion {cid}: {error}',flush=True)
+                if consecutive>=MAX_CONSECUTIVE_UPSTREAM or len(failed)>=MAX_UPSTREAM:
+                    raise RuntimeError(f'ARAMGG upstream looks down ({len(failed)} champion(s) failed, '
+                                       f'{consecutive} in a row); stopped, snapshot unpublished') from None
             if index%20==0:print(f'Champion sync {index}/{len(champions)}',flush=True)
+        if failed:
+            raise RuntimeError(f'Champion sync incomplete: upstream failure for {len(failed)} champion(s) {failed}; '
+                               'the snapshot stays unpublished')
         manifest['champion_sync_complete']=True
         manifest['champion_count']=len(champions)
     final_config=json.loads(public('config.json'))

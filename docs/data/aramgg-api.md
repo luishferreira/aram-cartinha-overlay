@@ -86,6 +86,8 @@ python research/collect_aramgg_api.py --key-prompt --sync-champions
 
 A chave não deve ser colocada em argumentos, código ou arquivos. Não há agendamento ou cobrança paga configurados. A mesma pasta de release permite retomar sem pagar novamente pelas respostas íntegras já guardadas. Uma nova versão usa outro diretório.
 
+Falhas (job diário, 04/12/2026): erros de rede/5xx em chamadas públicas são repetidos; nas pagas, só 5xx (timeout pode ter sido cobrado), até 3 tentativas. Um campeão com 5xx persistente é pulado e a coleta segue, mas o snapshot não é publicado (`current.json` só muda com todos os campeões) e o passo falha no fim; a próxima rodada na mesma release paga só o que falta (a pasta parcial vai no estado da nuvem quando a rodada publica). Três campeões seguidos ou dez no total com 5xx indicam serviço fora: a coleta para. 401, 403, 429, rede e falta de créditos param na hora. Enquanto isso o pacote usa o último snapshot completo, declarado em `stale_sources` com a data de confirmação dele (`release_rechecked_at`).
+
 Auditoria offline e publicação:
 
 ```powershell

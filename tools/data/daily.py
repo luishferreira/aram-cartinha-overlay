@@ -266,6 +266,23 @@ def conditionals_match(workspace):
         return False
 
 
+def snapshot_collected(workspace, source):
+    """When the source record does not know a stale source (it never completed in the job), the
+    time its own kept files declare: for ARAMGG, when the snapshot in use was confirmed at the
+    end of its acquisition (release_rechecked_at; files rewritten by later attempts do not move
+    it), with that release. None when the files declare nothing (unknown stays unknown)."""
+    if source != 'aramgg':
+        return None
+    try:
+        folder = Path(workspace)/'research/aramgg-api'
+        snapshot = read(folder/'current.json')['snapshot']
+        manifest = read(folder/snapshot/'manifest.json')
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    confirmed = manifest.get('release_rechecked_at') if isinstance(manifest, dict) else None
+    return {'last_collected': confirmed, 'release': manifest.get('release')} if confirmed else None
+
+
 def patch_changed(then, now):
     """Compare one reference source's own labels: ARAMKit's when both are known, else Blitz's.
     None when neither is known on both sides (unknown stays unknown)."""
@@ -316,6 +333,8 @@ def plan_sources(workspace, state, name, clock=now_utc):
         previous = record.get(source) or {}
         changed = patch_changed(previous.get('reference') or {}, labels)
         detail = {'last_collected': previous.get('collected_at'), 'run': previous.get('run')}
+        if not detail['last_collected'] and (declared := snapshot_collected(workspace, source)):
+            detail.update(declared, last_collected_from='source_files')
         if changed and source in items:
             blocked[source] = {**detail, 'patch_labels': changed}
         elif changed:
