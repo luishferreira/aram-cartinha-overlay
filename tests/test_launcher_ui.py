@@ -39,11 +39,12 @@ class LauncherWindowTests(unittest.TestCase):
         self.assertTrue(self.app.draft_view.winfo_ismapped())
         self.assertFalse(self.app.browse_view.winfo_ismapped())
         card=self.app.team_strip.cards[0]
-        expected=f"{self.app.data.metrics(103,'aramkit')['win_rate']*100:.2f}%".replace('.',',')
+        # Uma casa decimal com vírgula (spec do redesign): 0.5215 -> "52,2%".
+        expected=f"{self.app.data.metrics(103,'aramkit')['win_rate']*100:.1f}%".replace('.',',')
         self.assertIn(expected,card['metrics'].cget('text'))
         self.source_before=self.app.service.snapshot()
         self.app.source.set('Mayhem.com');self.app.redraw();self.app.tick()
-        expected=f"{self.app.data.metrics(103,'arammayhem')['win_rate']*100:.2f}%".replace('.',',')
+        expected=f"{self.app.data.metrics(103,'arammayhem')['win_rate']*100:.1f}%".replace('.',',')
         self.assertIn(expected,self.app.team_strip.cards[0]['metrics'].cget('text'))
         self.assertEqual(self.app.service.snapshot(),self.source_before)
 

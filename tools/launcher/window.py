@@ -10,7 +10,7 @@ from tkinter import ttk
 from tools.app_paths import app_root,local_root
 from tools.app_identity import set_app_id,apply_icon
 from tools.items.static_sets import load_export
-from tools.launcher.state import ChampionData,SelectionService,percent,import_status,tier_key
+from tools.launcher.state import ChampionData,SelectionService,percent,import_status,tier_key,outranks
 from tools.launcher.updates import UpdateService,install_after_exit
 from tools.launcher.data_updates import DataUpdateService,describe
 from tools.live.data_paths import active_pack
@@ -18,10 +18,12 @@ from tools.launcher.portraits import Portraits,PortraitStrip
 from tools.launcher.spells import SpellPair
 from tools.live.common import normalized
 from tools.version import APP_VERSION
+from tools.ui import theme
 
-BG='#0b1018'; PANEL='#141d2a'; BORDER='#263449'; TEXT='#edf3ff'; MUTED='#93a4bd'; ACCENT='#7edbc4'
+BG=theme.BG; PANEL=theme.SURFACE; TEXT=theme.TEXT; MUTED=theme.MUTED
 SOURCES={'ARAMKit':'aramkit','Mayhem.com':'arammayhem'}
-TIER_COLORS={'S':'#f3cf7a','A':'#7edbc4','B':'#89b5f7','C':'#c5a4e5','D':'#b3bccb'}
+# Import state shown as a pill: the words carry the state, the colour repeats it.
+IMPORT_PILLS={'Arsenais prontos':'ok','Importação pendente':'warn'}
 
 
 class Launcher:
@@ -62,37 +64,55 @@ class Launcher:
             self.data_updates.start()
 
     def text(self,parent,text,size=10,color=TEXT,**kwargs):
-        return tk.Label(parent,text=text,bg=parent.cget('bg'),fg=color,font=('Segoe UI',size),
+        return tk.Label(parent,text=text,bg=parent.cget('bg'),fg=color,font=(theme.TEXT_FONT,size),
                         anchor='w',justify='left',**kwargs)
 
-    def button(self,parent,text,command,*,accent=False):
-        return tk.Button(parent,text=text,command=command,bg=ACCENT if accent else '#233247',
-                         fg=BG if accent else TEXT,activebackground='#36516b',activeforeground=TEXT,
-                         relief='flat',borderwidth=0,padx=14,pady=8,font=('Segoe UI',10),cursor='hand2')
+    def button(self,parent,text,command,*,primary=False):
+        bg,fg=(theme.PRIMARY_BG,theme.PRIMARY_FG) if primary else (theme.BUTTON_BG,theme.BUTTON_FG)
+        return tk.Button(parent,text=text,command=command,bg=bg,fg=fg,activebackground=theme.BUTTON_ACTIVE_BG,
+                         activeforeground=TEXT,disabledforeground=theme.DISABLED_FG,relief='flat',borderwidth=0,
+                         padx=theme.SPACE['lg'],pady=theme.SPACE['sm'],font=(theme.TEXT_FONT,10),cursor='hand2',
+                         highlightthickness=2,highlightbackground=parent.cget('bg'),highlightcolor=theme.FOCUS)
+
+    def tab(self,parent,text,command):
+        frame=tk.Frame(parent,bg=BG)
+        button=tk.Button(frame,text=text,command=command,bg=BG,fg=theme.TAB_IDLE_FG,activebackground=BG,
+                         activeforeground=TEXT,relief='flat',borderwidth=0,padx=theme.SPACE['xs'],pady=theme.SPACE['xs'],
+                         font=(theme.TEXT_FONT,11),cursor='hand2',highlightthickness=2,highlightbackground=BG,
+                         highlightcolor=theme.FOCUS)
+        button.pack()
+        # The underline marks the open tab; weight and colour repeat it.
+        button.indicator=tk.Frame(frame,bg=BG,height=2);button.indicator.pack(fill='x')
+        return frame,button
 
     def build(self):
         w=self.window
-        header=tk.Frame(w,bg=BG,padx=24,pady=18);header.pack(fill='x')
-        self.text(header,'CARTINHA',19,color=ACCENT).pack(side='left')
-        self.text(header,'  /  ARAM MAYHEM',10,color=MUTED).pack(side='left',pady=(6,0))
-        nav=tk.Frame(w,bg=BG,padx=24);nav.pack(fill='x')
+        header=tk.Frame(w,bg=BG,padx=theme.SPACE['xl'],pady=theme.SPACE['lg']);header.pack(fill='x')
+        tk.Label(header,text='Cartinha',bg=BG,fg=TEXT,font=(theme.number_font(w),20,'bold')).pack(side='left')
+        if self.demo:
+            self.text(header,'Simulação',9,color=theme.WARNING).pack(side='left',padx=(theme.SPACE['md'],0),pady=(6,0))
+        # Leaving the app sits apart from navigation and reads as a plain text action.
+        self.exit_button=tk.Button(header,text='Sair do app',command=self.on_exit,bg=BG,fg=MUTED,
+                                   activebackground=BG,activeforeground=TEXT,relief='flat',borderwidth=0,
+                                   font=(theme.TEXT_FONT,9),cursor='hand2',highlightthickness=2,
+                                   highlightbackground=BG,highlightcolor=theme.FOCUS)
+        self.exit_button.pack(side='right')
+        nav=tk.Frame(w,bg=BG,padx=theme.SPACE['xl']-theme.SPACE['xs']);nav.pack(fill='x')
         self.nav_buttons={}
         for key,label in [('select','Campeões'),('updates','Atualizações')]:
-            button=self.button(nav,label,lambda page=key:self.set_page(page),accent=key=='select')
-            button.pack(side='left',padx=(0,8));self.nav_buttons[key]=button
-        self.button(nav,'Sair do app',self.on_exit).pack(side='right')
-        if self.demo:
-            self.text(nav,'SIMULAÇÃO',9,color='#f3cf7a').pack(side='right',padx=12)
-        status=tk.Frame(w,bg=BG,padx=24,pady=12);status.pack(fill='x')
+            frame,button=self.tab(nav,label,lambda page=key:self.set_page(page))
+            frame.pack(side='left',padx=(0,theme.SPACE['lg']));self.nav_buttons[key]=button
+        tk.Frame(w,bg=theme.DIVIDER,height=1).pack(fill='x',padx=theme.SPACE['xl'])
+        status=tk.Frame(w,bg=BG,padx=theme.SPACE['xl'],pady=theme.SPACE['md']);status.pack(fill='x')
         self.connection=self.text(status,'',9,color=MUTED);self.connection.pack(side='left')
-        self.import_badge=self.text(status,'',9,color=ACCENT)
+        self.import_badge=tk.Label(status,text='',font=(theme.TEXT_FONT,9,'bold'),padx=theme.SPACE['sm'],pady=2)
         self.overlay_badge=self.text(status,'Overlay oculto · Ctrl+F8',9,color=MUTED)
-        self.content=tk.Frame(w,bg=BG,padx=24,pady=12);self.content.pack(fill='both',expand=True)
+        self.content=tk.Frame(w,bg=BG,padx=theme.SPACE['xl'],pady=theme.SPACE['xs']);self.content.pack(fill='both',expand=True)
         self.select_page=tk.Frame(self.content,bg=BG)
-        self.update_page=tk.Frame(self.content,bg=PANEL,padx=26,pady=24)
+        self.update_page=tk.Frame(self.content,bg=PANEL,padx=theme.SPACE['xl'],pady=theme.SPACE['xl'])
         self.build_selection()
         self.build_updates()
-        self.select_page.pack(fill='both',expand=True)
+        self.set_page('select')
 
     def build_selection(self):
         self.portraits=Portraits(self.root,self.window)
@@ -106,37 +126,42 @@ class Launcher:
         for variable,values,width in [(self.source,list(SOURCES),14),(self.order,['Tier','Win rate','Nome'],10)]:
             combo=ttk.Combobox(controls,textvariable=variable,values=values,state='readonly',width=width,style='Cartinha.TCombobox')
             combo.pack(side='left',padx=(0,10));combo.bind('<<ComboboxSelected>>',lambda e:self.redraw())
-        search_box=tk.Frame(controls,bg='#233247');search_box.pack(side='left',fill='x',expand=True)
-        self.search_entry=tk.Entry(search_box,textvariable=self.search,bg='#233247',fg=TEXT,
-                                   insertbackground=TEXT,relief='flat',font=('Segoe UI',10),width=16)
+        search_box=tk.Frame(controls,bg=theme.CONTROL,highlightthickness=2,highlightbackground=theme.CONTROL,
+                            highlightcolor=theme.FOCUS);search_box.pack(side='left',fill='x',expand=True)
+        self.search_entry=tk.Entry(search_box,textvariable=self.search,bg=theme.CONTROL,fg=TEXT,
+                                   insertbackground=TEXT,relief='flat',font=(theme.TEXT_FONT,10),width=16)
         self.search_entry.pack(fill='x',padx=8,pady=4)
         self.search_placeholder=self.text(search_box,'Buscar campeão',10,color=MUTED)
-        self.search_placeholder.configure(bg='#233247',cursor='xterm')
+        self.search_placeholder.configure(bg=theme.CONTROL,cursor='xterm')
         self.search_placeholder.bind('<Button-1>',lambda e:self.search_entry.focus_set())
-        self.search_entry.bind('<FocusIn>',lambda e:self.search_placeholder.place_forget())
-        self.search_entry.bind('<FocusOut>',lambda e:self.search_changed())
+        self.search_entry.bind('<FocusIn>',lambda e:(self.search_placeholder.place_forget(),
+                                                   search_box.configure(highlightbackground=theme.FOCUS)))
+        self.search_entry.bind('<FocusOut>',lambda e:(search_box.configure(highlightbackground=theme.CONTROL),
+                                                    self.search_changed()))
         self.search_entry.bind('<Return>',self.search_champion)
         self.search.trace_add('write',self.search_changed)
         self.search_changed()
         style=ttk.Style(self.window);style.theme_use('clam')
-        style.configure('Cartinha.TCombobox',fieldbackground='#233247',background=BORDER,
-                        foreground=TEXT,arrowcolor=MUTED,bordercolor=BORDER)
-        style.map('Cartinha.TCombobox',fieldbackground=[('readonly','#233247')],foreground=[('readonly',TEXT)])
+        style.configure('Cartinha.TCombobox',fieldbackground=theme.CONTROL,background=theme.CONTROL,
+                        foreground=TEXT,arrowcolor=MUTED,bordercolor=theme.CONTROL,lightcolor=theme.CONTROL,
+                        darkcolor=theme.CONTROL)
+        style.map('Cartinha.TCombobox',fieldbackground=[('readonly',theme.CONTROL)],foreground=[('readonly',TEXT)],
+                  bordercolor=[('focus',theme.FOCUS)],lightcolor=[('focus',theme.FOCUS)])
         style.layout('Cartinha.Vertical.TScrollbar',[
             ('Vertical.Scrollbar.trough',{'sticky':'ns','children':[
                 ('Vertical.Scrollbar.thumb',{'expand':1,'sticky':'nswe'})]})])
-        style.configure('Cartinha.Vertical.TScrollbar',background='#50647d',troughcolor=PANEL,
-                        bordercolor=PANEL,lightcolor='#50647d',darkcolor='#50647d',borderwidth=0,
+        style.configure('Cartinha.Vertical.TScrollbar',background=theme.BORDER,troughcolor=PANEL,
+                        bordercolor=PANEL,lightcolor=theme.BORDER,darkcolor=theme.BORDER,borderwidth=0,
                         width=10,gripcount=0,arrowsize=10)
-        style.map('Cartinha.Vertical.TScrollbar',background=[('active','#7894b3'),('pressed','#89b5f7')])
+        style.map('Cartinha.Vertical.TScrollbar',background=[('active',MUTED),('pressed',theme.FOCUS)])
         style.configure('Cartinha.Treeview',background=PANEL,fieldbackground=PANEL,foreground=TEXT,
-                        rowheight=43,borderwidth=0,bordercolor=BORDER,lightcolor=BORDER,darkcolor=BORDER,font=('Segoe UI',11))
+                        rowheight=43,borderwidth=0,bordercolor=PANEL,lightcolor=PANEL,darkcolor=PANEL,font=(theme.TEXT_FONT,11))
         # A flat list: use the tree column for portraits, without an expander gutter.
         style.layout('Cartinha.Treeview.Item',[('Treeitem.padding',{'sticky':'nswe','children':[
             ('Treeitem.image',{'side':'left','sticky':''}),('Treeitem.text',{'side':'left','sticky':''})]})])
-        style.configure('Cartinha.Treeview.Heading',background='#1c293b',foreground=MUTED,
-                        font=('Segoe UI',9),relief='flat')
-        style.map('Cartinha.Treeview',background=[('selected','#29485a')],foreground=[('selected',TEXT)])
+        style.configure('Cartinha.Treeview.Heading',background=theme.RAISED,foreground=MUTED,
+                        font=(theme.TEXT_FONT,9),relief='flat')
+        style.map('Cartinha.Treeview',background=[('selected',theme.SELECTED)],foreground=[('selected',TEXT)])
         table_frame=tk.Frame(left,bg=PANEL);table_frame.pack(fill='both',expand=True)
         self.table=ttk.Treeview(table_frame,columns=('name','tier','wr','role'),show='tree headings',
                                style='Cartinha.Treeview',selectmode='browse',height=7)
@@ -148,26 +173,43 @@ class Launcher:
         self.champion_scrollbar=scrollbar
         self.table.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side='right',fill='y');self.table.pack(fill='both',expand=True)
-        for tier,color in TIER_COLORS.items():self.table.tag_configure(tier,foreground=color)
+        for tier,color in theme.TIER.items():self.table.tag_configure(tier,foreground=color)
         self.table.bind('<<TreeviewSelect>>',self.choose)
         self.empty_results=self.text(left,'Nenhum resultado',10,color=MUTED)
         self.details_content=tk.Frame(right,bg=PANEL);self.details_content.pack(fill='both',expand=True)
         right=self.details_content
         self.focus_name=self.text(right,'',22);self.focus_name.pack(fill='x',pady=(0,10))
         self.focus_hint=SpellPair(right,self.portraits,size=22)
-        self.source_rows=[]
-        for source in SOURCES:
-            label=self.text(right,'',11,wraplength=300);label.pack(fill='x',pady=3);self.source_rows.append((source,label))
+        self.source_grids=[];self.grid_frames={}
+        self.source_rows=self.source_grid(right)
         self.spell_rows=self.spell_table(right)
-        self.text(right,'Caminhos de build',10,color=ACCENT).pack(fill='x',pady=(16,0))
-        self.paths=self.text(right,'',10,wraplength=300);self.paths.pack(fill='x',pady=(8,0))
+        self.text(right,'Caminhos de build',9,color=MUTED).pack(fill='x',pady=(theme.SPACE['lg'],0))
+        self.paths=self.text(right,'',10,wraplength=300);self.paths.pack(fill='x',pady=(theme.SPACE['xs'],0))
         self.build_draft()
+
+    def source_grid(self,parent):
+        """One row per source: name, tier (tier colour), win rate and patch, in aligned columns."""
+        frame=tk.Frame(parent,bg=parent.cget('bg'));frame.pack(fill='x',pady=(0,theme.SPACE['xs']),anchor='w')
+        self.grid_frames[parent]=frame
+        number=theme.number_font(frame)
+        rows=[]
+        for row,source in enumerate(SOURCES):
+            labels=(self.text(frame,source,10,color=MUTED),
+                    tk.Label(frame,text='—',bg=frame.cget('bg'),fg=MUTED,font=(number,14,'bold'),anchor='w'),
+                    tk.Label(frame,text='—',bg=frame.cget('bg'),fg=TEXT,font=(number,13),anchor='e'),
+                    self.text(frame,'',9,color=MUTED))
+            for column,label in enumerate(labels):
+                label.grid(row=row,column=column,sticky='e' if column==2 else 'w',
+                           padx=(0,theme.SPACE['md']),pady=1)
+            rows.append((source,labels))
+        self.source_grids.append(rows)
+        return rows
 
     def spell_table(self,parent):
         frame=tk.Frame(parent,bg=PANEL);frame.pack(fill='x',pady=(16,0))
         frame.columnconfigure(0,weight=1)
         for col,title in enumerate(('Feitiços · ARAMKit','Escolha','Vitória')):
-            self.text(frame,title,8,color=MUTED).grid(row=0,column=col,sticky='w',padx=(0,10),pady=(0,6))
+            self.text(frame,title,9,color=MUTED).grid(row=0,column=col,sticky='w',padx=(0,10),pady=(0,6))
         rows=[]
         for row in range(1,4):
             labels=[]
@@ -180,25 +222,29 @@ class Launcher:
 
     def build_draft(self):
         self.draft_view=tk.Frame(self.select_page,bg=BG)
-        bench=tk.Frame(self.draft_view,bg=PANEL,padx=12,pady=8);bench.pack(fill='x',pady=(0,6))
-        heading=tk.Frame(bench,bg=PANEL);heading.pack(fill='x',pady=(0,6))
-        self.bench_title=self.text(heading,'BANCO DE CAMPEÕES',11);self.bench_title.pack(side='left')
+        bench=tk.Frame(self.draft_view,bg=PANEL,padx=theme.SPACE['md'],pady=theme.SPACE['sm']);bench.pack(fill='x',pady=(0,theme.SPACE['sm']))
+        heading=tk.Frame(bench,bg=PANEL);heading.pack(fill='x',pady=(0,theme.SPACE['sm']))
+        self.bench_title=self.text(heading,'Banco',11);self.bench_title.pack(side='left')
+        self.bench_hint=self.text(heading,'',9,color=MUTED);self.bench_hint.pack(side='left',padx=(theme.SPACE['md'],0))
         source=ttk.Combobox(heading,textvariable=self.source,values=list(SOURCES),state='readonly',
                             width=14,style='Cartinha.TCombobox')
         source.pack(side='right');source.bind('<<ComboboxSelected>>',lambda e:self.redraw())
         self.text(heading,'Fonte ',9,color=MUTED).pack(side='right')
         self.bench_strip=PortraitStrip(bench,self.portraits,self.choose_portrait,size=52)
         self.bench_strip.pack(fill='x')
-        team=tk.Frame(self.draft_view,bg=PANEL,padx=12,pady=8);team.pack(fill='x',pady=(0,6))
-        heading=tk.Frame(team,bg=PANEL);heading.pack(fill='x',pady=(0,6))
-        self.text(heading,'SEU TIME',11).pack(side='left')
+        team=tk.Frame(self.draft_view,bg=PANEL,padx=theme.SPACE['md'],pady=theme.SPACE['sm']);team.pack(fill='x',pady=(0,theme.SPACE['sm']))
+        heading=tk.Frame(team,bg=PANEL);heading.pack(fill='x',pady=(0,theme.SPACE['sm']))
+        self.text(heading,'Seu time',11).pack(side='left')
         self.team_strip=PortraitStrip(team,self.portraits,self.choose_portrait,size=64,team=True)
         self.team_strip.pack(fill='x')
-        focus=tk.Frame(self.draft_view,bg=PANEL,padx=14,pady=10);focus.pack(fill='both',expand=True)
-        left=tk.Frame(focus,bg=PANEL);left.pack(side='left',fill='both',expand=True,padx=(0,20))
+        focus=tk.Frame(self.draft_view,bg=PANEL,padx=theme.SPACE['lg'],pady=theme.SPACE['md']);focus.pack(fill='both',expand=True)
+        left=tk.Frame(focus,bg=PANEL);left.pack(side='left',fill='both',expand=True,padx=(0,theme.SPACE['xl']))
         self.draft_name=self.text(left,'',19);self.draft_name.pack(fill='x')
         self.draft_hint=SpellPair(left,self.portraits,size=22)
-        self.draft_metrics=self.text(left,'',10);self.draft_metrics.pack(fill='x')
+        self.draft_metrics=self.source_grid(left)
+        # The select screen also shows the paths the watcher imports, not only the offline list.
+        self.text(left,'Caminhos de build',9,color=MUTED).pack(fill='x',pady=(theme.SPACE['md'],0))
+        self.draft_paths=self.text(left,'',10,wraplength=420);self.draft_paths.pack(fill='x',pady=(theme.SPACE['xs'],0))
         right=tk.Frame(focus,bg=PANEL);right.pack(side='right',fill='both')
         self.draft_spells=self.spell_table(right)
 
@@ -208,14 +254,14 @@ class Launcher:
         self.render_select(self.service.snapshot())
 
     def build_updates(self):
-        self.text(self.update_page,'Atualizações',22).pack(anchor='w')
-        self.text(self.update_page,f'Instalado: {APP_VERSION}',11,color=MUTED).pack(anchor='w',pady=(8,0))
-        self.data_label=self.text(self.update_page,'',11,color=MUTED);self.data_label.pack(anchor='w',pady=(2,24))
+        top=tk.Frame(self.update_page,bg=PANEL);top.pack(fill='x')
+        self.text(top,f'Versão {APP_VERSION}',12).pack(side='left')
+        self.data_label=self.text(top,'',10,color=MUTED);self.data_label.pack(side='left',padx=(theme.SPACE['lg'],0))
         self.show_data_label()
-        self.update_message=self.text(self.update_page,'',12,wraplength=800);self.update_message.pack(anchor='w')
-        self.update_button=self.button(self.update_page,'Verificar atualizações',self.update_action,accent=True)
-        self.update_button.pack(anchor='w',pady=18)
-        self.notes=self.text(self.update_page,'',10,color=MUTED,wraplength=900);self.notes.pack(fill='x',pady=12)
+        self.update_message=self.text(self.update_page,'',11,wraplength=800);self.update_message.pack(anchor='w',pady=(theme.SPACE['lg'],0))
+        self.update_button=self.button(self.update_page,'Verificar atualizações',self.update_action,primary=True)
+        self.update_button.pack(anchor='w',pady=theme.SPACE['lg'])
+        self.notes=self.text(self.update_page,'',10,color=MUTED,wraplength=900);self.notes.pack(fill='x',pady=(0,theme.SPACE['md']))
 
     def show_data_label(self):
         pack=active_pack(self.root,verify_files=False)
@@ -232,9 +278,13 @@ class Launcher:
     def set_page(self,page):
         self.page=page
         for key,button in self.nav_buttons.items():
-            button.configure(bg=ACCENT if key==page else '#233247',fg=BG if key==page else TEXT)
+            active=key==page
+            button.configure(fg=theme.TAB_ACTIVE_FG if active else theme.TAB_IDLE_FG,
+                             font=(theme.TEXT_FONT,11,'bold' if active else 'normal'))
+            button.indicator.configure(bg=theme.TAB_INDICATOR if active else BG)
         self.select_page.pack_forget();self.update_page.pack_forget()
-        (self.select_page if page=='select' else self.update_page).pack(fill='both',expand=True)
+        if page=='select':self.select_page.pack(fill='both',expand=True)
+        else:self.update_page.pack(fill='x',anchor='n')
 
     def search_champion(self,event=None):
         self.redraw();self.render_select(self.service.snapshot())
@@ -263,24 +313,26 @@ class Launcher:
         self.focus_name.configure(text=c['name'])
         hint=[i for i in snapshot.get('spells',[]) if i] if current else []
         self.focus_hint.set(hint)
-        if hint:self.focus_hint.pack(fill='x',before=self.source_rows[0][1],pady=(0,10))
+        if hint:self.focus_hint.pack(fill='x',before=self.grid_frames[self.focus_hint.master],pady=(0,10))
         else:self.focus_hint.pack_forget()
-        for name,label in self.source_rows:
-            source=SOURCES[name];metrics=self.data.metrics(c['id'],source)
-            info=c['sources'].get(source,{})
-            label.configure(text=f'{name}   {metrics.get("tier","—")}  ·  {percent(metrics.get("win_rate"))}'
-                            +f'   ·   patch {info.get("patch") or "—"}')
+        for rows in self.source_grids:
+            for name,(_,tier,rate,patch) in rows:
+                source=SOURCES[name];metrics=self.data.metrics(c['id'],source)
+                value=metrics.get('tier') or '—'
+                tier.configure(text=value,fg=theme.tier_color(value))
+                rate.configure(text=percent(metrics.get('win_rate')))
+                patch.configure(text=f'patch {c["sources"].get(source,{}).get("patch") or "—"}')
         spells=self.data.spells(c['id'])
         for labels,row in zip(self.spell_rows,spells[:3]+[None]*3):
             labels[0].set(row['ids'] if row else [])
             for label,value in zip(labels[1:],(percent(row.get('pick_rate')),percent(row.get('win_rate'))) if row else ('—','—')):
                 label.configure(text=value)
-        self.paths.configure(text=' · '.join(c['paths']) or 'Sem caminho disponível')
+        paths=' · '.join(c['paths']) or 'Sem caminho disponível'
+        self.paths.configure(text=paths);self.draft_paths.configure(text=paths)
         self.draft_name.configure(text=c['name'])
         self.draft_hint.set(hint)
-        if hint:self.draft_hint.pack(fill='x',before=self.draft_metrics,pady=(1,5))
+        if hint:self.draft_hint.pack(fill='x',before=self.grid_frames[self.draft_hint.master],pady=(1,5))
         else:self.draft_hint.pack_forget()
-        self.draft_metrics.configure(text='\n'.join(label.cget('text') for _,label in self.source_rows))
         for labels,source_labels in zip(self.draft_spells,self.spell_rows):
             labels[0].set(source_labels[0].ids)
             for label,source_label in zip(labels[1:],source_labels[1:]):label.configure(text=source_label.cget('text'))
@@ -298,14 +350,18 @@ class Launcher:
         if self.selected not in available or own and self.previous_own!=own:
             self.selected=own or next((i for i in available if i),None)
         self.previous_own=own
-        def entry(ident,is_self=False):
+        own_metrics=self.data.metrics(own,source) if own else {}
+        def entry(ident,is_self=False,bench=False):
             c=self.data.champion(ident) or {}
             m=self.data.metrics(ident,source);tier=m.get('tier','—')
             return {'id':ident if c else None,'name':c.get('name'),'tier':tier,
                     'win_rate':percent(m.get('win_rate')),'is_self':is_self,
-                    'color':TIER_COLORS.get(tier[:1],MUTED)}
-        self.bench_title.configure(text=f'BANCO DE CAMPEÕES · {len(snapshot.get("bench",[]))}')
-        self.bench_strip.render([entry(i) for i in snapshot.get('bench',[])],self.selected)
+                    'better':bench and bool(c) and outranks(m,own_metrics),
+                    'color':theme.tier_color(tier)}
+        bench=[entry(i,bench=True) for i in snapshot.get('bench',[])]
+        self.bench_title.configure(text=f'Banco ({len(bench)})')
+        self.bench_hint.configure(text=f'↑ melhor que o seu em {self.source.get()}' if any(e['better'] for e in bench) else '')
+        self.bench_strip.render(bench,self.selected)
         self.team_strip.render([entry(s['champion_id'],s['is_self']) for s in slots],self.selected)
         self.render_details()
 
@@ -355,14 +411,14 @@ class Launcher:
         if state=='available':self.updates.task('download')
         elif state=='downloaded':
             with self.updates.lock:
-                self.updates.value.update(state='preparing',message='Conferindo se é possível instalar…')
+                self.updates.value.update(state='preparing',message='Conferindo o instalador…')
             def prepare():
                 try:
                     if not getattr(sys,'frozen',False):raise RuntimeError('Instale a versão empacotada para atualizar pelo app.')
                     install_after_exit(value['path'],value['sha256'],sys.executable)
                     self.install_ready=True
                 except Exception:
-                    with self.updates.lock:self.updates.value.update(state='downloaded',message='Não foi possível instalar. Saia da seleção/partida e tente novamente.')
+                    with self.updates.lock:self.updates.value.update(state='downloaded',message='A instalação falhou. Saia da seleção ou da partida e tente de novo.')
             threading.Thread(target=prepare,daemon=True).start()
         else:self.updates.task(value.get('retry_action','check') if state=='error' else 'check')
 
@@ -386,7 +442,7 @@ class Launcher:
         labels={'offline':'LoL desconectado','connecting':'Conectando ao LoL…',
                 'unavailable':'Conexão indisponível','select':'Seleção de Mayhem',
                 'other_queue':'Outra fila','game':'Em partida','transition':'Atualizando seleção…'}
-        color=ACCENT if state in ('connected','select','game') else '#f3cf7a' if state in ('unavailable','connecting','transition') else MUTED
+        color=theme.POSITIVE if state in ('connected','select','game') else theme.WARNING if state in ('unavailable','connecting','transition') else MUTED
         self.connection.configure(text='● '+labels.get(state,'LoL conectado'),fg=color)
         if not self.overlay_active:self.overlay_badge.pack(side='right')
         else:self.overlay_badge.pack_forget()
@@ -395,14 +451,17 @@ class Launcher:
         if self.demo:status={'state':'imported','champion_id':103,'generation':self.manifest['generation'],'paths':1,'owner_pid':os.getpid()}
         title,_=import_status(status,snapshot,self.manifest['generation'],os.getpid())
         if state=='select':
-            ready=title=='Arsenais prontos'
-            self.import_badge.configure(text='·  '+title,fg=ACCENT if ready else '#f3cf7a')
-            self.import_badge.pack(side='left',padx=(16,0))
+            bg,fg=theme.PILL[IMPORT_PILLS.get(title,'neutral')]
+            champion=(self.data.champion(snapshot.get('champion_id')) or {}).get('name') if title=='Arsenais prontos' else None
+            self.import_badge.configure(text=f'Arsenais de {champion} prontos' if champion else title,bg=bg,fg=fg)
+            self.import_badge.pack(side='left',padx=(theme.SPACE['md'],0))
         else:self.import_badge.pack_forget()
         self.render_select(snapshot)
         update=self.updates.snapshot();self.update_message.configure(text=update['message'])
         self.update_button.configure(text={'busy':'Aguarde…','preparing':'Aguarde…','available':'Baixar atualização','downloaded':'Instalar e reiniciar','error':'Tentar novamente'}.get(update['state'],'Verificar atualizações'),
                                      state='disabled' if update['state'] in ('busy','preparing') or self.demo else 'normal')
+        disabled=self.update_button.cget('state')=='disabled'
+        self.update_button.configure(bg=theme.DISABLED_BG if disabled else theme.PRIMARY_BG,cursor='arrow' if disabled else 'hand2')
         self.notes.configure(text=(update.get('release') or {}).get('notes','')[:1500])
         phase=snapshot.get('phase')
         if state=='game':

@@ -26,6 +26,7 @@ App Windows privado (usuário e amigos) para **League of Legends ARAM Mayhem**: 
 ## Mapa do código
 
 - `tools/launcher/` — launcher pré-jogo (`window.py`, `state.py`, `updates.py`).
+- `tools/ui/` — tokens de tema (`theme.py`); por enquanto só o launcher usa.
 - `tools/live/` — overlay, captura, OCR, ofertas, tracking, evidências (`debug_overlay.py` é o entry point de dev; `compact_overlay.py`, `offer_reader.py`, `ocr_session.py`, `tracking.py`, `source_cards.py`, `visual_evidence.py`).
 - `tools/items/` — classificação de builds, arsenais, importação e LCU (`static_sets.py`, `import_sets.py`, `watcher.py`, `lcu.py`, `classification_cli.py`).
 - `tools/recommendation/` — política/vetos, evidência de cartas, Keitinha Score, bench offline.

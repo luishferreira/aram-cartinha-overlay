@@ -7,6 +7,7 @@ import time
 
 from tools.items.lcu import Lcu, ClientUnavailable, LcuError
 from tools.live.data_paths import resource
+from tools.ui.theme import known_tier
 
 SPELLS = {1:'Purificar',3:'Exaustão',4:'Flash',6:'Fantasma',7:'Curar',11:'Golpear',
           12:'Teleporte',13:'Clareza',14:'Incendiar',21:'Barreira',32:'Marca'}
@@ -20,7 +21,21 @@ def tier_key(tier):
 
 
 def percent(value):
-    return '—' if value is None else f'{value*100:.2f}%'.replace('.',',')
+    return '—' if value is None else f'{value*100:.1f}%'.replace('.',',')
+
+
+def outranks(metrics,own):
+    """True when a champion ranks above the player's own in the same source: better tier, or the
+    same tier with a higher displayed win rate. A missing or unrecognised tier never marks anything."""
+    tier,own_tier=str(metrics.get('tier') or ''),str(own.get('tier') or '')
+    # An unrecognised label stays undefined instead of ranking last.
+    if not known_tier(tier) or not known_tier(own_tier):
+        return False
+    if tier_key(tier)!=tier_key(own_tier):
+        return tier_key(tier)<tier_key(own_tier)
+    # Compare win rates as the card shows them, so two cards that read the same never differ.
+    rate,own_rate=metrics.get('win_rate'),own.get('win_rate')
+    return rate is not None and own_rate is not None and round(rate*100,1)>round(own_rate*100,1)
 
 
 def positive(value):

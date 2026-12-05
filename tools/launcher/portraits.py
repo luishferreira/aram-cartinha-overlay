@@ -7,6 +7,7 @@ import tkinter as tk
 import zipfile
 
 from tools.live.data_paths import active_pack,resource
+from tools.ui import theme
 
 if not getattr(sys,'frozen',False):
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'data/local/overlay-deps'))
@@ -83,15 +84,16 @@ class Portraits:
 
 class PortraitStrip(tk.Frame):
     def __init__(self,parent,portraits,on_choose,*,size=52,team=False):
-        super().__init__(parent,bg='#141d2a')
+        super().__init__(parent,bg=theme.SURFACE)
         self.portraits,self.on_choose,self.size,self.team=portraits,on_choose,size,team
         self.cards=[]
-        self.canvas=tk.Canvas(self,bg='#141d2a',height=size+44,highlightthickness=0,borderwidth=0)
+        self.number_font=theme.number_font(self)
+        self.canvas=tk.Canvas(self,bg=theme.SURFACE,height=size+48,highlightthickness=0,borderwidth=0)
         self.canvas.pack(fill='x')
-        self.inner=tk.Frame(self.canvas,bg='#141d2a')
+        self.inner=tk.Frame(self.canvas,bg=theme.SURFACE)
         self.inner_id=self.canvas.create_window(0,0,window=self.inner,anchor='nw')
         self.scrollbar=tk.Scrollbar(self,orient='horizontal',command=self.canvas.xview,
-                                    bg='#263449',troughcolor='#141d2a',width=10,relief='flat',borderwidth=0)
+                                    bg=theme.BORDER,troughcolor=theme.SURFACE,width=10,relief='flat',borderwidth=0)
         self.canvas.configure(xscrollcommand=self.scrollbar.set)
         self.inner.bind('<Configure>',lambda e:self.layout())
         self.canvas.bind('<Configure>',lambda e:self.layout())
@@ -108,33 +110,34 @@ class PortraitStrip(tk.Frame):
         for child in self.inner.winfo_children():child.destroy()
         self.cards=[]
         if not entries:
-            tk.Label(self.inner,text='O banco ainda está vazio.',bg='#141d2a',fg='#93a4bd',
-                     font=('Segoe UI',10)).pack(pady=25,padx=8)
+            tk.Label(self.inner,text='O banco ainda está vazio.',bg=theme.SURFACE,fg=theme.MUTED,
+                     font=(theme.TEXT_FONT,10)).pack(pady=25,padx=8)
         for entry in entries:
-            ident=entry['id'];is_self=entry.get('is_self',False)
-            border='#7edbc4' if is_self else ('#89b5f7' if ident and ident==selected else '#263449')
-            card=tk.Frame(self.inner,bg='#192536',highlightbackground=border,highlightthickness=2,
-                          width=110 if self.team else 94,height=self.size+42)
-            card.pack(side='left',padx=(0,8));card.pack_propagate(False)
+            ident=entry['id'];is_self=entry.get('is_self',False);better=entry.get('better',False)
+            border=(theme.CARD_SELF if is_self else theme.CARD_BROWSED if ident and ident==selected
+                    else theme.CARD_BETTER if better else theme.CARD_IDLE)
+            card=tk.Frame(self.inner,bg=theme.RAISED,highlightbackground=border,highlightcolor=border,
+                          highlightthickness=2,width=110 if self.team else 96,height=self.size+46)
+            card.pack(side='left',padx=(0,theme.SPACE['sm']));card.pack_propagate(False)
             photo=self.portraits.photo(ident,self.size)
-            portrait=tk.Label(card,image=photo,bg='#192536',borderwidth=0,cursor='hand2' if ident else 'arrow')
-            portrait.pack(pady=(3,0))
-            name=tk.Label(card,text=entry.get('name') or 'Sem campeão',bg='#192536',fg='#edf3ff',
-                          font=('Segoe UI',9 if self.team else 8))
+            portrait=tk.Label(card,image=photo,bg=theme.RAISED,borderwidth=0,cursor='hand2' if ident else 'arrow')
+            portrait.pack(pady=(theme.SPACE['xs'],0))
+            name=tk.Label(card,text=entry.get('name') or 'Sem campeão',bg=theme.RAISED,fg=theme.TEXT,
+                          font=(theme.TEXT_FONT,9))
             name.pack()
-            metrics=tk.Label(card,text=f'{entry.get("tier") or "—"} · {entry.get("win_rate") or "—"}',
-                             bg='#192536',fg=entry.get('color','#93a4bd'),font=('Segoe UI',9))
+            # The arrow repeats what the green outline says, so the mark never relies on colour alone.
+            metrics=tk.Label(card,text=('↑ ' if better else '')+f'{entry.get("tier") or "—"}  {entry.get("win_rate") or "—"}',
+                             bg=theme.RAISED,fg=entry.get('color',theme.MUTED),font=(self.number_font,10,'bold'))
             metrics.pack()
             badge=None
             if self.team and is_self:
                 # Show ownership without moving this player out of their actual team slot.
-                name.configure(fg='#7edbc4')
-                badge=tk.Label(portrait,text='Você',bg='#7edbc4',fg='#0b1018',font=('Segoe UI',7,'bold'),padx=3)
+                badge=tk.Label(portrait,text='Você',bg=theme.CARD_SELF,fg=theme.BG,font=(theme.TEXT_FONT,9,'bold'),padx=4)
                 badge.place(relx=.5,rely=1,anchor='s')
             if ident:
                 for widget in (card,portrait,name,metrics):
                     widget.bind('<Button-1>',lambda e,i=ident:self.on_choose(i))
                 if badge:badge.bind('<Button-1>',lambda e,i=ident:self.on_choose(i))
-            self.cards.append({'widget':card,'id':ident,'is_self':is_self,'metrics':metrics,'portrait':portrait})
+            self.cards.append({'widget':card,'id':ident,'is_self':is_self,'better':better,'metrics':metrics,'portrait':portrait})
         self.inner.update_idletasks();self.layout()
         self.canvas.xview_moveto(x)

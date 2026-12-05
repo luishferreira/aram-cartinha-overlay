@@ -1,6 +1,8 @@
 """Compact spell pairs, using bundled Riot icons and names on hover."""
 import tkinter as tk
 
+from tools.ui import theme
+
 
 class SpellPair(tk.Frame):
     def __init__(self,parent,portraits,*,size=28):
@@ -16,7 +18,7 @@ class SpellPair(tk.Frame):
             icon.bind('<Enter>',lambda e,i=index:self.hover(i))
             icon.bind('<Leave>',lambda e:self.hide_tooltip())
             self.icons.append(icon)
-        self.empty=tk.Label(self,text='—',bg=self.cget('bg'),fg='#93a4bd',font=('Segoe UI',9))
+        self.empty=tk.Label(self,text='—',bg=self.cget('bg'),fg=theme.MUTED,font=(theme.TEXT_FONT,9))
         self.bind('<Unmap>',lambda e:self.hide_tooltip() if e.widget==self else None)
         self.bind('<Destroy>',lambda e:self.hide_tooltip() if e.widget==self else None)
 
@@ -43,8 +45,8 @@ class SpellPair(tk.Frame):
         icon=self.icons[index]
         tip=self.tooltip=tk.Toplevel(self)
         tip.withdraw();tip.overrideredirect(True);tip.attributes('-topmost',True)
-        tk.Label(tip,text=self.portraits.spell_name(self.ids[index]),bg='#233247',fg='#edf3ff',
-                 font=('Segoe UI',9),padx=8,pady=4).pack()
+        tk.Label(tip,text=self.portraits.spell_name(self.ids[index]),bg=theme.CONTROL,fg=theme.TEXT,
+                 font=(theme.TEXT_FONT,9),padx=8,pady=4).pack()
         tip.geometry(f'+{icon.winfo_rootx()}+{icon.winfo_rooty()+icon.winfo_height()+5}')
         tip.deiconify()
 
