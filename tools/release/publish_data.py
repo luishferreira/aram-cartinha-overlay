@@ -215,7 +215,7 @@ class GitHub:
             if error.code != 404:
                 raise
         body = {'tag_name': TAG, 'name': 'Dados do app (atualização diária)', 'prerelease': True,
-                'body': 'Pacotes de dados baixados automaticamente pelo app a partir da alpha.20. '
+                'body': 'Pacotes de dados baixados automaticamente pelo app a partir da 0.1.0-beta.1. '
                         'Não é uma versão do app; não precisa baixar nada daqui.'}
         return self.call('POST', f'{self.api}/releases', json.dumps(body).encode())
 
