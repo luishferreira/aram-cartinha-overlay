@@ -34,7 +34,7 @@ Sem empates, primeiro=100 e último=0. Empates recebem a mesma pontuação; quan
 Keitinha Score = soma dos pontos disponíveis / quantidade de fontes disponíveis
 ```
 
-Sem fonte vira ausência, não zero; os pesos das demais fontes passam a `1/N`. Um zero observado de popularidade continua contando. Sem entradas válidas, mostra `—`. A cobertura é apresentada em `Comparar fontes` como `3/4 fontes`, por exemplo; não representa confiança estatística. Não há conversão para um tier próprio nem escolha automática de uma carta.
+Sem fonte vira ausência, não zero; os pesos das demais fontes passam a `1/N`. Um zero observado de popularidade continua contando. Sem entradas válidas, mostra `—`. A cobertura é apresentada em `Comparar fontes` como `3/4 fontes`, por exemplo; não representa confiança estatística. Não há conversão para um tier próprio. Por decisão do usuário (12/2026), o overlay destaca em dourado o score da carta com o maior Keitinha Score da oferta; o destaque não esconde fontes nem altera o cálculo.
 
 Exemplo dos snapshots: Tristana / O Boom e o Grave tem ARAMKit A=70, Blitz S=90, popularidade OP.GG #32/195=84,0206 e ausência de tier Mayhem do campeão. A média é 81,3402, exibida como **81,3**, com cobertura **3/4**. Trocar as cartas já adquiridas não altera esse consenso inicial.
 
@@ -44,7 +44,7 @@ O código fica em `tools/recommendation/keitinha_score.py`. O worker das fontes 
 
 Cada `source-card-<campeão>-<carta>.json` registra `keitinha_score`: versão do modelo, nota sem arredondamento visual, fontes presentes, pontos, pesos e normalização da popularidade. A fórmula é versionada no código; não há configuração remota ou atualização automática de estatísticas. Mudar o modelo exige atualizar o app, mas não regenerar a base. Um novo snapshot muda as entradas utilizadas quando carregado pelo app.
 
-O compacto preserva os quatro tiers originais e o Pick OP, acrescentando o score na mesma linha do pick. A comparação inclui a nota e a cobertura. Combos e notas contextuais continuam independentes, sem bônus inventados.
+O compacto preserva os quatro tiers originais e o Pick OP. O score aparece em destaque no cabeçalho, como número inteiro (arredondado a partir de ,5), com a cobertura abaixo só quando é menor que 4/4; o valor com uma casa fica na comparação. O score mais alto da oferta, comparado pelo valor exibido, recebe fundo dourado (`highest_score_slot`); empate, menos de dois scores definidos ou score indefinido não marcam nenhuma carta. A comparação inclui a nota e a cobertura. Combos e notas contextuais continuam independentes, sem bônus inventados.
 
 ## Validação
 

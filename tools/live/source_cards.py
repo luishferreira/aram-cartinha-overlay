@@ -21,8 +21,8 @@ def metric(row, key):
     return row.get("metrics",{}).get(key,{}).get("value") if row else None
 
 
-def percent(value):
-    return f"{value*100:.2f}%".replace(".",",") if value is not None else "—"
+def percent(value, places=2):
+    return f"{value*100:.{places}f}%".replace(".",",") if value is not None else "—"
 
 
 def count(value):

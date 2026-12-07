@@ -61,3 +61,7 @@ O arammayhem.com/MCP é uma fonte central de descrições e ideias de interaçã
 Uma carta marcada como retirada não invalida o acervo editorial inteiro, mas restringe o uso de exemplos que dependem dela. Em 30/10/2026, o usuário confirmou que Void Rift realmente não existe mais no modo. Essa confirmação específica está em `data/config/availability-observations.json`; não determina o patch da remoção nem confirma todas as outras entradas marcadas como retiradas.
 
 Essa hierarquia é a orientação para a próxima evolução da apresentação. Os releases anteriores, incluindo o protótipo 0.3.0, preservam a ordem histórica em que foram gerados; não foram reescritos retroativamente.
+
+## Destaque do maior Keitinha Score
+
+Decisão do usuário (12/2026), no redesenho do overlay: o score da carta com o maior Keitinha Score da oferta recebe fundo dourado. A comparação usa o valor exibido no cabeçalho (inteiro); empate, menos de dois scores definidos ou score indefinido não marcam carta. É apresentação do score existente, sem nova regra de recomendação: os quatro tiers originais, o pick e as evidências continuam visíveis, e ausência continua sem virar veto. A regra fica em `tools/recommendation/keitinha_score.py` (`highest_score_slot`).

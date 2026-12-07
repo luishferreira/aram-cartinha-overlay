@@ -59,13 +59,16 @@ class BuildGroupDataTests(unittest.TestCase):
     def test_indicator_and_observations_show_the_active_group_only_with_data(self):
         card = {'build_groups':{'options':self.data['options'], 'baselines':self.data['baselines'],
                                 'card':self.data['cards']['augment:game:2087']}, 'combo_evidence':{}}
-        self.assertEqual(group_indicator(card, 'AP')[0], 'AP +12,0 pp')
+        # Seta segue o sinal, uma casa, sem "pp": +0,12 -> "AP ▲12,0".
+        self.assertEqual(group_indicator(card, 'AP')[0], 'AP ▲12,0')
         self.assertEqual(group_indicator(card, 'AD')[0], 'AD —')
         self.assertIsNone(group_indicator(card, None)[0])
         heading, body = observation_sections(card)[0]
         self.assertIn('por build', heading)
-        self.assertIn('AP: 55,00% com a carta · 43,00% na build · +12,0 pp · 4.000 partidas', body)
-        self.assertIn('AD: menos de 1.000 partidas', body)
+        lines = body.split('\n')
+        self.assertIn('Build\tCom a carta\tBuild\tΔ\tPartidas', lines)
+        self.assertIn('AP\t55,0%\t43,0%\t+12,0\t4.000', lines)
+        self.assertIn('AD\tamostra abaixo de 1.000', lines)
 
 
 class Host:
@@ -88,9 +91,12 @@ class GroupSelectorTests(unittest.TestCase):
         self.app.render_groups(True, [{'group':'AD', 'share':.9}], 'AD', False, 0, 0)
         self.assertNotIn(self.app.group_bar, self.shown)
         options = [{'group':'AP', 'share':.6}, {'group':'AD', 'share':.35}]
-        self.app.render_groups(True, options, 'AP', False, 0, 0)
+        self.app.render_groups(True, options, 'AP', 'common', 0, 0)
         self.assertIn(self.app.group_bar, self.shown)
-        self.assertEqual(self.app.group_buttons['AP'].cget('text'), 'AP · auto')
+        # Botões só com o nome; o motivo da escolha automática vai numa linha própria.
+        self.assertEqual(self.app.group_buttons['AP'].cget('text'), 'AP')
+        self.assertEqual(self.app.group_note.cget('text'), 'AP: build mais comum')
+        self.assertTrue(self.app.group_note.winfo_manager())
         self.assertEqual(self.app.group_buttons['AD'].cget('text'), 'AD')
         self.assertFalse(self.app.group_buttons['Tanque'].winfo_manager())
         chosen = []
@@ -100,6 +106,7 @@ class GroupSelectorTests(unittest.TestCase):
         self.app.render_groups(True, options, 'AD', True, 0, 0)
         self.assertEqual(self.app.group_buttons['AD'].cget('text'), 'AD')
         self.assertEqual(self.app.group_buttons['AP'].cget('text'), 'AP')
+        self.assertFalse(self.app.group_note.winfo_manager())
 
     def test_header_with_group_indicator_fits(self):
         card = {'sources':{}, 'opgg_popularity':{'rank':215, 'published_entries':300},
@@ -108,9 +115,11 @@ class GroupSelectorTests(unittest.TestCase):
         self.app.render_slot(0, 'Carta', card, None, group='Tanque')
         self.root.update_idletasks()
         widgets = self.app.headers[0][1]
-        self.assertEqual(widgets['group'].cget('text'), 'Tanque -12,3 pp')
-        width = sum(widgets[key].winfo_reqwidth() for key in ('pick', 'group', 'score'))
-        self.assertLessEqual(width, 290)
+        self.assertEqual(widgets['group'].cget('text'), 'Tanque ▼12,3')
+        # Janela 310x78 com borda de 1 px: o quadro interno dispõe de 308x76.
+        frame = self.app.headers[0][0].winfo_children()[0]
+        self.assertLessEqual(frame.winfo_reqwidth(), 308)
+        self.assertLessEqual(frame.winfo_reqheight(), 76)
 
 
 if __name__ == '__main__':

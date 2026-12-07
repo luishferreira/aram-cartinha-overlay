@@ -1,7 +1,7 @@
 """Shared colour, type and spacing tokens in three layers: raw values, roles, components.
 
-Only the launcher reads this module for now; the in-game overlay keeps its own constants
-until its redesign is scheduled. Every text/background pair listed in TEXT_PAIRS must stay at
+The launcher and the in-game overlay read this module, so a tier or state has the same colour
+on both surfaces. Every text/background pair listed in TEXT_PAIRS must stay at
 or above WCAG 4.5:1, and every boundary in BOUNDARY_PAIRS at or above 3:1.
 """
 
@@ -51,11 +51,18 @@ PRIMARY_BG = TEXT
 PRIMARY_FG = BG
 DISABLED_BG = CONTROL      # keeps the button's shape visible on a panel
 DISABLED_FG = MUTED
-PILL = {'ok': (_GREEN_950, POSITIVE), 'warn': (_GOLD_950, WARNING), 'neutral': (CONTROL, TEXT)}
+PILL = {'ok': (_GREEN_950, POSITIVE), 'warn': (_GOLD_950, WARNING), 'neutral': (CONTROL, TEXT),
+        'info': (_BLUE_900, FOCUS)}
 CARD_SELF = TEXT            # the player's own champion
 CARD_BROWSED = FOCUS        # the champion being looked at
 CARD_BETTER = POSITIVE      # ranks above the player's own champion in the chosen source
 CARD_IDLE = DIVIDER
+TOGGLE_ON_BG = SELECTED       # an open panel or the active build group
+TOGGLE_OFF_BG = CONTROL
+MARK_BG = WARNING             # score of the card with the highest Keitinha Score in the offer
+MARK_FG = BG
+OVERLAY_EDGE = BORDER
+OVERLAY_ALPHA = .92
 
 # Spacing: a 4 px scale.
 SPACE = {'xs': 4, 'sm': 8, 'md': 12, 'lg': 16, 'xl': 24}
@@ -64,11 +71,14 @@ SPACE = {'xs': 4, 'sm': 8, 'md': 12, 'lg': 16, 'xl': 24}
 TEXT_FONT = 'Segoe UI'
 NUMBER_FONT = 'Bahnschrift'
 MIN_POINT_SIZE = 9
+# Overlay type scale: score, tier letter, data, label.
+OVERLAY_SIZES = {'score': 23, 'tier': 14, 'data': 11, 'label': 9}
 
 TEXT_PAIRS = [(fg, bg) for bg in (BG, SURFACE, RAISED) for fg in (TEXT, MUTED, POSITIVE, WARNING, NEGATIVE, *TIER.values())]
 TEXT_PAIRS += [(BUTTON_FG, BUTTON_BG), (PRIMARY_FG, PRIMARY_BG), (DISABLED_FG, DISABLED_BG), (TEXT, SELECTED),
+               (MUTED, CONTROL), (MARK_FG, MARK_BG),
                *[(fg, bg) for bg, fg in PILL.values()]]
-BOUNDARY_PAIRS = [(BORDER, BG), (FOCUS, BG), (FOCUS, SURFACE), (CARD_SELF, SURFACE), (CARD_BROWSED, SURFACE),
+BOUNDARY_PAIRS = [(BORDER, BG), (OVERLAY_EDGE, BG), (FOCUS, BG), (FOCUS, SURFACE), (CARD_SELF, SURFACE), (CARD_BROWSED, SURFACE),
                   (CARD_BETTER, SURFACE)]
 
 

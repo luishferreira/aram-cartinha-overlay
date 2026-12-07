@@ -27,11 +27,12 @@ class CompactScoreLayoutTests(unittest.TestCase):
     def test_score_refreshes_even_when_tiers_and_pick_position_do_not_change(self):
         self.app.render_slot(0,'Carta',self.card(81.3),None)
         label=self.app.headers[0][1]['score']
-        self.assertEqual(label.cget('text'),'Keitinha Score  81,3')
+        # Cabeçalho mostra o score inteiro (meio para cima): 81,3 -> 81; 74,8 -> 75.
+        self.assertEqual(label.cget('text'),'81')
         self.app.render_slot(0,'Carta',self.card(74.8),None)
-        self.assertEqual(label.cget('text'),'Keitinha Score  74,8')
-        self.app.render_slot(0,'Carta',None,None)
-        self.assertEqual(label.cget('text'),'Keitinha Score  —')
+        self.assertEqual(label.cget('text'),'75')
+        self.app.render_slot(0,'Carta',self.card(None),None)
+        self.assertEqual(label.cget('text'),'—')
 
     def test_header_and_comparison_fit_existing_windows(self):
         name='Uma carta com um nome suficientemente comprido'
@@ -39,7 +40,8 @@ class CompactScoreLayoutTests(unittest.TestCase):
         self.app.toggle();self.app.render_controls(True,None,0,0,180)
         self.root.update_idletasks()
         window,widgets,_=self.app.headers[0]
-        self.assertLessEqual(widgets['pick'].winfo_reqwidth()+widgets['score'].winfo_reqwidth(),290)
+        # Janela 310x78 com borda de 1 px: o quadro interno dispõe de 308x76.
+        self.assertLessEqual(window.winfo_children()[0].winfo_reqwidth(),308)
         self.assertLessEqual(window.winfo_children()[0].winfo_reqheight(),76)
         self.assertLessEqual(self.app.details.winfo_children()[0].winfo_reqheight(),258)
 
@@ -78,4 +80,6 @@ class CompactScoreLayoutTests(unittest.TestCase):
         self.app.render_controls(False,None,0,0,180)
         self.assertFalse(self.app.notes_open)
         self.assertEqual(self.app.notes.state(),'withdrawn')
-        self.assertEqual(self.app.notes_button.cget('text'),'Observações')
+        # Rótulos fixos: o preenchimento, não o texto, indica o painel aberto.
+        self.assertEqual(self.app.notes_button.cget('text'),'Notas')
+        self.assertEqual(self.app.button.cget('text'),'Fontes')

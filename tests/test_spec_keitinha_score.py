@@ -333,11 +333,14 @@ class CompactScoreTextTest(unittest.TestCase):
         score_row = next(values for label, values in rows.items() if "Keitinha" in label)
         self.assertIn("81,3", score_row[0])
         self.assertIn("3/4 fontes", score_row[0])
-        self.assertEqual(rows["Tier ARAMKit"], ["A"])
-        self.assertEqual(rows["Tier Blitz"], ["S"])
-        self.assertEqual(rows["Tier OP.GG"], ["B"])
-        self.assertEqual(rows["Tier AM · por raridade"], ["—"])
-        self.assertEqual(rows["Pick OP.GG · calculado"], ["#32/195"])
+        # Chaves únicas "Grupo · Fonte" (contrato do redesenho do overlay).
+        self.assertEqual(rows["Tier · ARAMKit"], ["A"])
+        self.assertEqual(rows["Tier · Blitz"], ["S"])
+        self.assertEqual(rows["Tier · OP.GG"], ["B"])
+        tier_am = next(values for label, values in rows.items() if label.startswith("Tier · ARAM Mayhem"))
+        self.assertEqual(tier_am, ["—"])
+        pick = next(values for label, values in rows.items() if label.startswith("Popularidade · Pick OP.GG"))
+        self.assertEqual(pick, ["#32/195"])
 
 
 if __name__ == "__main__":

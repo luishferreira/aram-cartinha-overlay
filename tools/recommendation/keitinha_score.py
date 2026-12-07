@@ -61,3 +61,22 @@ def calculate(sources,popularity=None):
     return {'name':NAME,'model_version':MODEL_VERSION,'value':value,'scale':[0,100],
             'available_sources':n,'expected_sources':4,'components':components,
             'scope':'champion_source_consensus_not_build_or_synergy','is_win_rate':False}
+
+
+def displayed(value):
+    """Whole number shown in the overlay header, rounded half up; None stays undefined."""
+    return None if value is None else int(value+.5)
+
+
+def highest_score_slot(values):
+    """Position of the single highest displayed score in an offer, or None.
+
+    Decision of the user (12/2026): the overlay highlights the card with the highest score. Ties
+    on the displayed value, fewer than two defined scores and undefined scores never mark a card;
+    an undefined score is not zero.
+    """
+    shown=[(displayed(v),slot) for slot,v in enumerate(values) if v is not None]
+    if len(shown)<2:return None
+    top=max(v for v,_ in shown)
+    leaders=[slot for v,slot in shown if v==top]
+    return leaders[0] if len(leaders)==1 else None

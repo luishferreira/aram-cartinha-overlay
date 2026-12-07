@@ -262,6 +262,12 @@ class Launcher:
         self.update_button=self.button(self.update_page,'Verificar atualizações',self.update_action,primary=True)
         self.update_button.pack(anchor='w',pady=theme.SPACE['lg'])
         self.notes=self.text(self.update_page,'',10,color=MUTED,wraplength=900);self.notes.pack(fill='x',pady=(0,theme.SPACE['md']))
+        # The in-game overlay shows the source legend only in the first matches; it stays here.
+        legend=tk.Frame(self.update_page,bg=PANEL);legend.pack(fill='x',pady=(theme.SPACE['lg'],0))
+        self.text(legend,'Na partida',11).pack(anchor='w')
+        for line in ('AK ARAMKit · BL Blitz · OP OP.GG · AM ARAM Mayhem (tier do campeão)',
+                     'Ctrl+F8 oculta ou mostra o overlay · Ctrl+F9 encerra'):
+            self.text(legend,line,10,color=MUTED).pack(anchor='w',pady=(theme.SPACE['xs'],0))
 
     def show_data_label(self):
         pack=active_pack(self.root,verify_files=False)

@@ -20,15 +20,23 @@ class CompactPresentationTests(unittest.TestCase):
 
     def test_compact_par_summary_refers_to_selected_card_and_has_no_wr(self):
         summary = combo_summary(self.reader.read(11, 3086, [2141]))
-        self.assertEqual(summary[0], "Par observado")
+        # Novo contrato (chip, texto, tom): par ARAMKit completo -> "par AK", "Completo com …", ok.
+        self.assertEqual(summary[0], "par AK")
+        self.assertTrue(summary[1].startswith("Completo com "))
         self.assertIn("Ultra-Hidra", summary[1])
+        self.assertEqual(summary[2], "ok")
         self.assertNotIn("WR", " ".join(summary))
 
     def test_comparison_keeps_incomplete_trio_separate_from_wr(self):
         card = self.reader.read(11, 1058, [1029])
         summary = combo_summary(card)
-        self.assertEqual(summary[0], "Caminho de trio")
+        # Trio ARAMGG incompleto -> "trio GG", "Falta …", warn; nunca WR na faixa.
+        self.assertEqual(summary[0], "trio GG")
+        self.assertTrue(summary[1].startswith("Falta "))
         self.assertIn("Recursão", summary[1])
+        self.assertEqual(summary[2], "warn")
+        self.assertNotIn("WR", " ".join(summary))
+        self.assertNotIn("%", " ".join(summary))
         rows = comparison_rows([card, None, self.reader.read(None, 1058)])
         self.assertEqual(rows[-1][1], ["Incompleto", "—", "—"])
         self.assertEqual(len(rows), 10)
@@ -54,27 +62,35 @@ class CompactPresentationTests(unittest.TestCase):
     def test_editorial_summary_keeps_source_wording_without_invented_requirements(self):
         card = self.reader.read(11, 1015, [2141])
         summary = combo_summary(card)
-        self.assertEqual(summary[0], "Nota para o campeão")
+        # Nota editorial -> chip "nota AM", texto literal da fonte, tom info.
+        self.assertEqual(summary[0], "nota AM")
         self.assertEqual(summary[1], card["editorial"]["text"])
-        self.assertIn("editorial (EN)", summary[2])
+        self.assertEqual(summary[2], "info")
+        self.assertFalse(summary[1].startswith("Falta"))
 
     def test_expanded_observations_include_every_full_editorial_and_combo(self):
+        # Notas: cada nota editorial tem seção própria; pares/trios incompletos da mesma fonte,
+        # tamanho e cartas escolhidas são agrupados, mas nenhum nome some.
         card = self.reader.read(11, 1058, [1029])
         evidence = card['combo_evidence']
         sections = observation_sections(card)
-        self.assertEqual(len(sections), len(evidence['editorial'])+len(evidence['observed']))
-        for note, (_, body) in zip(evidence['editorial'], sections):
+        notes = [body for heading, body in sections if heading == 'Nota editorial · ARAM Mayhem (EN)']
+        self.assertEqual(len(notes), len(evidence['editorial']))
+        for note, body in zip(evidence['editorial'], notes):
             self.assertIn(note['text'], body)
             for name in note['other_names']:
                 self.assertIn(name, body)
-        for combo, (heading, body) in zip(evidence['observed'], sections[len(evidence['editorial']):]):
+        combos = [(heading, body) for heading, body in sections if heading != 'Nota editorial · ARAM Mayhem (EN)']
+        everything = '\n'.join(body for _, body in combos)
+        for combo in evidence['observed']:
             for name in combo['member_names']+combo['missing_names']:
-                self.assertIn(name, body)
-            if combo['missing_names']:
-                self.assertIn('incompleto', heading)
+                self.assertIn(name, everything)
+        for heading, body in combos:
+            if 'incompleto' in heading:
                 self.assertNotIn('WR', body)
             else:
                 self.assertIn('WR observado', body)
+        self.assertTrue(any('incompleto' in heading for heading, _ in combos))
 
 
 if __name__ == "__main__":

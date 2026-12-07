@@ -73,9 +73,12 @@ class LinkedItemTests(unittest.TestCase):
                          [(3075, '15%', 'WR 55%', False), (6665, '9%', 'WR 57%', True)])
         self.assertEqual(linked_item_cells({'error':'x'}), [])
         heading, body = observation_sections(card, lambda ident:{3075:'Armadura de Espinhos'}.get(ident))[0]
-        self.assertIn('itens com esta carta', heading)
-        self.assertIn('Armadura de Espinhos · 3º item', body)
-        self.assertIn('14,99% de quem pegou · WR 54,79% · 3.922 partidas', body)
+        self.assertIn('Itens com esta carta', heading)
+        # Tabela: nome numa linha, dados na seguinte; taxas com uma casa (14,99% -> 15,0%).
+        lines = body.split('\n')
+        self.assertIn('Slot\tUso\tWR\tΔ\tPartidas', lines)
+        row = lines.index('Armadura de Espinhos')+1
+        self.assertEqual(lines[row], '3º item\t15,0%\t54,8%\t+1,0\t3.922')
 
     def test_raw_data_path_fills_an_archetype_missing_from_filtered(self):
         self.assertEqual(general_path_selection({'filtered':3, 'unfiltered':4}, .5), 'filtered')

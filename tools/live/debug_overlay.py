@@ -32,6 +32,11 @@ from tools.live.compact_overlay import CompactCards
 from tools.recommendation.build_groups import infer as infer_group
 from tools.live.hotkeys import OverlayHotkeys
 from tools.live.data_paths import active_pack, resource
+from tools.ui import theme
+
+LEGEND = "AK ARAMKit · BL Blitz\nOP OP.GG · AM ARAM Mayhem"
+LEGEND_MATCHES = 3  # the legend lives in the launcher; in game it only helps the first matches
+CONFIRMED = ("visual_name", "visual_icon")
 
 
 def atomic_json(path, value):
@@ -81,23 +86,24 @@ class DebugApp:
         self.root.title("Mayhem Debug")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.attributes("-alpha", 0.94)
-        self.root.configure(bg="#101722")
+        self.root.attributes("-alpha", theme.OVERLAY_ALPHA)
+        self.root.configure(bg=theme.BG)
         self.root.geometry(f"{self.panel_width}x{self.panel_height}+{args.x}+{args.y}")
-        frame = tk.Frame(self.root, bg="#101722", padx=10, pady=8)
+        frame = tk.Frame(self.root, bg=theme.BG, padx=12, pady=8)
         self.frame_widget = frame
         frame.pack(fill="both", expand=True)
         self.widgets = {}
-        specs = [("champion", "#ffffff", 16, "bold"),
-                 ("selected_title", "#78bfff", 9, "bold"),
-                 ("selected", "#ffd887", 10, "normal"),
-                 ("legend", "#96a9b8", 8, "normal"),
-                 ("keys", "#97a7bc", 8, "normal")]
+        # Chosen cards: confirmed ones in plain text, uncertain ones muted with "?".
+        specs = [("champion", theme.TEXT, 16, "bold"),
+                 ("selected", theme.TEXT, 10, "normal"),
+                 ("uncertain", theme.MUTED, 10, "normal"),
+                 ("pending", theme.MUTED, 9, "normal"),
+                 ("legend", theme.MUTED, 9, "normal")]
         for key, color, size, weight in specs:
-            label = tk.Label(frame, text="", fg=color, bg="#101722", font=("Segoe UI", size, weight),
-                             anchor="w", justify="left", wraplength=self.panel_width - 20)
-            label.pack(fill="x", pady=(0, 3))
+            label = tk.Label(frame, text="", fg=color, bg=theme.BG, font=(theme.TEXT_FONT, size, weight),
+                             anchor="w", justify="left", wraplength=self.panel_width - 24)
             self.widgets[key] = label
+        self.legend_seen = self.load_legend_seen()
         self.root.update_idletasks()
         self.hwnd = self.host.make_overlay(self.root.winfo_id(), show=False)
         self.compact = CompactCards(self.root, self.host, demo=args.demo, log=self.log, on_close=self.close)
@@ -110,7 +116,7 @@ class DebugApp:
         self.tag_drawn = [None]*3
         self.source_drawn = [None]*3
         atomic_json(self.run / "window.json", {"pid": os.getpid(), "hwnd": int(self.hwnd), "demo": args.demo,
-                                              "layout": "compact-v1", **self.compact.metadata()})
+                                              "layout": "compact-v2", **self.compact.metadata()})
         self.hotkeys = OverlayHotkeys()
         self.launcher = None
         if not args.demo:
@@ -141,7 +147,9 @@ class DebugApp:
     def seed_demo(self):
         now = time.monotonic()
         self.tracker.set_match("demo", {"name": "Ashe", "champion_id": 22, "level": 12, "item_ids": [3115, 3006]}, now)
-        self.tracker.selected = [{"id": key, "catalog_name": self.labels[key], "confidence": "demo"} for key in (2141, 1029)]
+        # One confirmed and one uncertain card, so the preview shows both states.
+        self.tracker.selected = [{"id": key, "catalog_name": self.labels[key], "confidence": confidence}
+                                 for key, confidence in ((2141, "visual_name"), (1029, "demo"))]
         self.tracker.offer = [{"id": key, "catalog_name": self.labels[key], "slot": slot} for slot, key in enumerate((2087, 1081, 1105))]
         self.tracker.offer_seen_at = now
         self.offer_tags = [{**card,"generation":0,"observed_at":now,"detected_at":now,
@@ -249,7 +257,10 @@ class DebugApp:
         self.log("build_group_selected", group=group, champion_id=self.group_choice["champion"], demo=self.args.demo)
 
     def active_group(self, champion_id, owned):
-        """Manual choice for this champion, else the group of bought items, else the most common one."""
+        """Manual choice for this champion, else the group of bought items, else the most common one.
+
+        The third value says why: True for the player's choice, "items" or "common" when automatic.
+        """
         if self.group_choice["champion"] != champion_id:
             self.group_choice = {"champion": champion_id, "manual": None}
         data = self.source_cards.champion_groups(champion_id)
@@ -260,7 +271,9 @@ class DebugApp:
         if self.group_choice["manual"] in groups:
             return options, self.group_choice["manual"], True
         inferred = infer_group(data, owned)
-        return options, inferred if inferred in groups else groups[0], False
+        if inferred in groups:
+            return options, inferred, "items"
+        return options, groups[0], "common"
 
     def render_card_tags(self, tags, game, enabled, now, view):
         champion=view.get("champion") or {}
@@ -268,20 +281,27 @@ class DebugApp:
         selected=tuple(sorted({c["id"] for c in view.get("selected",[])}))
         owned=champion.get("item_ids") or ()
         options,group,manual=self.active_group(champion_id,owned)
-        for slot,(window,widgets,handle) in enumerate(self.card_windows):
-            tag = tags[slot]
+        shown=[]
+        for tag in tags:
             visible = enabled and (game is not None or self.args.demo) and tag is not None
             if visible and not self.args.demo:
                 # CardTags already drops labels when the panel closes or a card changes; this is
                 # only a safety net, long enough that a slow re-read never hides a valid label.
                 visible = now-tag.get("observed_at",0) <= 20
-            if not visible:
+            shown.append(visible)
+        cards=[self.source_cards.get(champion_id, tag["id"], selected) if visible else None
+               for tag,visible in zip(tags,shown)]
+        # All three cards first, so every strip in this frame gets the same height.
+        self.compact.prepare(cards)
+        for slot,(window,widgets,handle) in enumerate(self.card_windows):
+            tag = tags[slot]
+            if not shown[slot]:
                 self.compact.hide_slot(slot)
                 self.tag_drawn[slot] = None
                 self.source_drawn[slot] = None
                 continue
             text = self.labels.get(tag["id"], tag["catalog_name"])
-            card = self.source_cards.get(champion_id, tag["id"], selected)
+            card = cards[slot]
             self.compact.render_slot(slot, text, card, game, owned, group)
             contextual = combo_rows(card)
             signature = (tag["id"],tag["generation"])
@@ -298,7 +318,7 @@ class DebugApp:
                 self.source_drawn[slot]=source_signature
                 self.log("source_card_visible",card_id=tag["id"],champion_id=champion_id,
                          selected_ids=list(selected),data_run=card["data_run"],load_ms=card.get("loaded_ms"),
-                         layout="compact-v1", contextual_rows=contextual,demo=self.args.demo)
+                         layout="compact-v2", contextual_rows=contextual,demo=self.args.demo)
                 path=self.run/f"source-card-{champion_id}-{tag['id']}.json"
                 atomic_json(path,card)
 
@@ -308,20 +328,51 @@ class DebugApp:
         self.compact.render_groups(controls and any(name != "—" for name in self.compact.names), options, group,
                                    manual, self.root.winfo_x(), self.root.winfo_y()+self.panel_height+39)
 
+    def load_legend_seen(self):
+        try:
+            seen = json.loads((self.local / "legend-hint.json").read_text(encoding="utf-8")).get("matches", [])
+            return [str(key) for key in seen][:LEGEND_MATCHES]
+        except (OSError, ValueError, AttributeError):
+            return []
+
+    def legend_visible(self, match_key):
+        """The source legend shows in the first matches only; the launcher keeps it for good."""
+        if self.args.demo:
+            return True
+        if not match_key:
+            return False
+        if match_key in self.legend_seen:
+            return True
+        if len(self.legend_seen) >= LEGEND_MATCHES:
+            return False
+        self.legend_seen.append(match_key)
+        try:
+            atomic_json(self.local / "legend-hint.json", {"matches": self.legend_seen})
+        except OSError as error:
+            self.log("legend_hint_unsaved", error_type=type(error).__name__)
+        return True
+
     def render(self, view):
         champion = view["champion"]
+        name = lambda card: self.labels.get(card["id"], card.get("catalog_name", str(card["id"])))
+        confirmed = [name(c) for c in view["selected"] if c.get("confidence") in CONFIRMED]
+        uncertain = [name(c)+" ?" for c in view["selected"] if c.get("confidence") not in CONFIRMED]
         values = {
             "champion": ((champion["name"] + (" ?" if view["api_stale"] and not self.args.demo else "")) if champion else "—") + (" · SIMULAÇÃO" if self.args.demo else ""),
-            "selected_title": "ESCOLHIDAS",
-            "selected": "\n".join(f"{'✓' if card.get('confidence') in ('visual_name','visual_icon') else '~'} {self.labels.get(card['id'], card.get('catalog_name', str(card['id'])))}" for card in view["selected"]) or "—",
-            "legend": "AK ARAMKit · BL Blitz · OP OP.GG\nAM ARAM Mayhem · tiers do campeão",
-            "keys": "Ctrl+F8 ocultar · Ctrl+F9 sair",
+            "selected": "\n".join(confirmed),
+            "uncertain": "\n".join(uncertain),
+            "pending": "Confira as cartas com TAB e o mouse" if view.get("validation_pending") and view.get("panel") != "present" else "",
+            "legend": LEGEND if self.legend_visible(view.get("match_key")) else "",
         }
-        if view.get("validation_pending") and view.get("panel") != "present":
-            values["selected"] += "\n? validar no TAB + mouse"
-        for key, value in values.items():
-            if self.widgets[key].cget("text") != value:
+        if any(self.widgets[key].cget("text") != value for key, value in values.items()) or \
+                not self.widgets["champion"].winfo_manager():
+            # Empty lines leave the panel instead of holding blank space; repack keeps the order.
+            for key, value in values.items():
                 self.widgets[key].configure(text=value)
+                self.widgets[key].pack_forget()
+            for key, value in values.items():
+                if value or key == "champion":
+                    self.widgets[key].pack(fill="x", pady=(0, 3))
         self.root.update_idletasks()
         height = min(max(100, self.frame_widget.winfo_reqheight()), max(100, self.root.winfo_screenheight() - 60))
         if height != self.panel_height:
