@@ -29,6 +29,7 @@ from tools.live.windows_host import WindowsHost
 from tools.live.session_history import load_history, process_key
 from tools.live.source_cards import SourceCards, combo_rows
 from tools.live.compact_overlay import CompactCards
+from tools.live.offer_layouts import FOUR, MAX_SLOTS, card_layout
 from tools.recommendation.build_groups import infer as infer_group
 from tools.live.hotkeys import OverlayHotkeys
 from tools.live.data_paths import active_pack, resource
@@ -53,7 +54,7 @@ class DebugApp:
         self.lock = threading.RLock()
         self.tracker = DebugTracker()
         self.enabled = True
-        self.offer_tags = [None]*3
+        self.offer_tags = [None]*MAX_SLOTS
         self.last_game = None
         self.read_status = "Aguardando API local e janela do LoL"
         self.started = time.monotonic()
@@ -113,8 +114,8 @@ class DebugApp:
             self.log("overlay_capture_exclusion", windows=self.host.capture_exclusions,
                      all_excluded=all(self.host.capture_exclusions.values()))
         self.card_windows = self.compact.headers
-        self.tag_drawn = [None]*3
-        self.source_drawn = [None]*3
+        self.tag_drawn = [None]*MAX_SLOTS
+        self.source_drawn = [None]*MAX_SLOTS
         atomic_json(self.run / "window.json", {"pid": os.getpid(), "hwnd": int(self.hwnd), "demo": args.demo,
                                               "layout": "compact-v2", **self.compact.metadata()})
         self.hotkeys = OverlayHotkeys()
@@ -150,10 +151,14 @@ class DebugApp:
         # One confirmed and one uncertain card, so the preview shows both states.
         self.tracker.selected = [{"id": key, "catalog_name": self.labels[key], "confidence": confidence}
                                  for key, confidence in ((2141, "visual_name"), (1029, "demo"))]
-        self.tracker.offer = [{"id": key, "catalog_name": self.labels[key], "slot": slot} for slot, key in enumerate((2087, 1081, 1105))]
+        # --demo-four previews the four-card panel (the cards of the real 07/12 screenshot).
+        keys, extra = ((2123, 1392, 1006, 1329), {"layout": FOUR}) if getattr(self.args, "demo_four", False) else ((2087, 1081, 1105), {})
+        self.tracker.offer = [{"id": key, "catalog_name": self.labels[key], "slot": slot, **extra}
+                              for slot, key in enumerate(keys)]
         self.tracker.offer_seen_at = now
         self.offer_tags = [{**card,"generation":0,"observed_at":now,"detected_at":now,
                             "sampled_at":now,"panel_seen_at":now} for card in self.tracker.offer]
+        self.offer_tags += [None]*(MAX_SLOTS-len(self.offer_tags))
         self.tracker.status = "SIMULAÇÃO — não são dados da partida atual"
         self.read_status = "Preview visual; coletor desligado"
 
@@ -276,6 +281,9 @@ class DebugApp:
         return options, groups[0], "common"
 
     def render_card_tags(self, tags, game, enabled, now, view):
+        tags = list(tags)+[None]*(MAX_SLOTS-len(tags))  # Three-card offers leave the fourth slot empty.
+        for drawn in (self.tag_drawn, self.source_drawn):
+            drawn.extend([None]*(MAX_SLOTS-len(drawn)))
         champion=view.get("champion") or {}
         champion_id=champion.get("champion_id")
         selected=tuple(sorted({c["id"] for c in view.get("selected",[])}))
@@ -291,8 +299,8 @@ class DebugApp:
             shown.append(visible)
         cards=[self.source_cards.get(champion_id, tag["id"], selected) if visible else None
                for tag,visible in zip(tags,shown)]
-        # All three cards first, so every strip in this frame gets the same height.
-        self.compact.prepare(cards)
+        # All the cards first, so every strip in this frame gets the same height.
+        self.compact.prepare(cards, card_layout([tag for tag, visible in zip(tags, shown) if visible]))
         for slot,(window,widgets,handle) in enumerate(self.card_windows):
             tag = tags[slot]
             if not shown[slot]:
@@ -388,7 +396,7 @@ class DebugApp:
         rows = json.loads(resource(ROOT,'augments-ptbr.json','research/public-snapshots/opgg-augments-ptbr.json').read_text(encoding="utf-8"))["data"]
         self.labels = {row["id"]: row["name"] for row in rows}
         self.names = load_names(ROOT)
-        self.source_drawn = [None]*3
+        self.source_drawn = [None]*MAX_SLOTS
         pack = active_pack(ROOT, verify_files=False)
         self.log("data_pack_applied", generation=pack[1]["generation"] if pack else None)
 
@@ -413,6 +421,7 @@ def main():
     set_app_id()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", action="store_true", help="Clearly labeled visual preview; no game reads")
+    parser.add_argument("--demo-four", action="store_true", help="With --demo: preview the four-card panel")
     parser.add_argument("--launcher-demo", action="store_true", help="Preview pre-game with simulated selection; no game reads")
     parser.add_argument("--stop", action="store_true", help="Request that existing debug windows exit")
     parser.add_argument("--seconds", type=float, default=0, help="Optional auto-exit duration")

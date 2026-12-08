@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputPath, [switch]$Ocr, [string]$InputImage, [switch]$NativeTitles)
+param([Parameter(Mandatory=$true)][string]$OutputPath, [switch]$Ocr, [string]$InputImage, [switch]$NativeTitles, [string]$TitleLayout = 'three')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Drawing
@@ -82,13 +82,16 @@ if ($Ocr) {
                 $sourceBitmap = [System.Drawing.Bitmap]::FromFile($OutputPath)
                 try {
                     if ($sourceBitmap.Width -eq 1920 -and $sourceBitmap.Height -eq 1080) {
-                        $offsetX = 430; $offsetY = 395; $ocrScale = 2
-                        $enlarged = [System.Drawing.Bitmap]::new(2130,200,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+                        # Title band of the native offer: three cards x 430-1495, four cards x 240-1680.
+                        $offsetX = 430; $bandWidth = 1065
+                        if ($TitleLayout -eq 'four') { $offsetX = 240; $bandWidth = 1440 }
+                        $offsetY = 395; $ocrScale = 2
+                        $enlarged = [System.Drawing.Bitmap]::new($bandWidth*$ocrScale,200,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
                         $resampler = [System.Drawing.Graphics]::FromImage($enlarged)
                         $encoded = [System.IO.MemoryStream]::new()
                         try {
                             $resampler.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-                            $resampler.DrawImage($sourceBitmap,[System.Drawing.Rectangle]::new(0,0,2130,200),430,395,1065,100,[System.Drawing.GraphicsUnit]::Pixel)
+                            $resampler.DrawImage($sourceBitmap,[System.Drawing.Rectangle]::new(0,0,$bandWidth*$ocrScale,200),$offsetX,$offsetY,$bandWidth,100,[System.Drawing.GraphicsUnit]::Pixel)
                             $enlarged.Save($encoded,[System.Drawing.Imaging.ImageFormat]::Png)
                             $ocrBytes = $encoded.ToArray()
                             $result.ocr_region = @{x=$offsetX; y=$offsetY; scale=$ocrScale}

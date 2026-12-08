@@ -3,6 +3,7 @@ import math
 
 from tools.live.source_cards import metric, fit_combo_text, count as count_text, percent as source_percent
 from tools.recommendation.keitinha_score import tier_points, displayed, highest_score_slot
+from tools.live.offer_layouts import FOUR, MAX_SLOTS, THREE, centers, known, slot_count
 from tools.ui import theme
 from tools.ui.theme import known_tier, tier_color
 
@@ -15,7 +16,10 @@ WARNING = theme.WARNING
 NEGATIVE = theme.NEGATIVE
 FONT = theme.TEXT_FONT
 SIZE = theme.OVERLAY_SIZES
-CENTERS = (592, 960, 1328)
+CENTERS = (592, 960, 1328)  # Three-card panel; offer_layouts.centers() covers both layouts.
+# Panels that cover the card bodies (Notas) or sit below the cards (Comparar fontes): left edge
+# and width per layout, spanning the native cards.
+PANEL_SPAN = {THREE: (437, 1046), FOUR: (248, 1424)}
 COMBO_Y = 808  # Native reroll buttons occupy the area below the cards, through y~800.
 ITEM_ICON = 26
 LINKED_SHOWN = 3
@@ -346,20 +350,22 @@ class CompactCards:
         self.tk, self.root, self.host, self.demo, self.log = tk, root, host, demo, log
         self.number_font = theme.number_font(root)
         self.headers, self.combos, self.native = [], [], []
-        self.content = [None]*3
-        self.names = ["—"]*3
-        self.cards = [None]*3
-        self.strip_data = [False]*3
-        self.strip_items = [False]*3
+        # One entry per possible card (MAX_SLOTS); a three-card offer leaves the last one empty.
+        self.content = [None]*MAX_SLOTS
+        self.names = ["—"]*MAX_SLOTS
+        self.cards = [None]*MAX_SLOTS
+        self.strip_data = [False]*MAX_SLOTS
+        self.strip_items = [False]*MAX_SLOTS
+        self.layout = None
         self.marked = None  # slot with the highest Keitinha Score, set once per frame by prepare()
         self.details_open = False
         self.notes_open = False
         self.icons = None
-        self.combo_layout = [None]*3
+        self.combo_layout = [None]*MAX_SLOTS
         self.detail_content = None
         self.notes_content = None
         number, label_size = self.number_font, SIZE["label"]
-        for slot in range(3):
+        for slot in range(MAX_SLOTS):
             window, frame, handle = self.window(HEADER_WIDTH, HEADER_HEIGHT, padding=8)
             frame.configure(pady=3)
             frame.columnconfigure(1, weight=1)
@@ -465,8 +471,9 @@ class CompactCards:
         table.pack(fill="both", expand=True)
         table.columnconfigure(0, minsize=100)
         table.columnconfigure(1, minsize=130)
+        self.detail_table = table
         self.detail_names, self.detail_cells = [], []
-        for i in range(3):
+        for i in range(MAX_SLOTS):
             table.columnconfigure(i+2, weight=1, uniform="cards")
             name = tk.Label(table, text="—", bg=BG, fg=TEXT, font=(FONT, label_size, "bold"),
                             wraplength=245, justify="right", anchor="e", pady=0)
@@ -479,7 +486,7 @@ class CompactCards:
             tk.Label(table, text=label, bg=BG, fg=MUTED, font=(FONT, label_size), anchor="w",
                      pady=0).grid(row=row, column=1, sticky="ew", pady=gap)
             cells = []
-            for column in range(2, 5):
+            for column in range(2, 2+MAX_SLOTS):
                 cell = tk.Label(table, text="—", bg=BG, fg=TEXT, font=(number, label_size+1), anchor="e", pady=0)
                 cell.grid(row=row, column=column, sticky="ew", pady=gap, padx=(0, 24))
                 cells.append(cell)
@@ -495,8 +502,9 @@ class CompactCards:
                   font=(FONT, label_size), cursor="hand2", takefocus=False).pack(side="right")
         columns = tk.Frame(frame, bg=BG)
         columns.pack(fill="both", expand=True)
-        self.notes_names, self.notes_texts = [], []
-        for slot in range(3):
+        self.notes_table = columns
+        self.notes_names, self.notes_texts, self.notes_columns = [], [], []
+        for slot in range(MAX_SLOTS):
             columns.columnconfigure(slot, weight=1, uniform="notes")
             column = tk.Frame(columns, bg=BG)
             column.grid(row=0, column=slot, sticky="nsew", padx=(0 if slot == 0 else 12, 0))
@@ -519,7 +527,30 @@ class CompactCards:
             text.configure(state="disabled")
             self.notes_names.append(name)
             self.notes_texts.append(text)
+            self.notes_columns.append(column)
         columns.rowconfigure(0, weight=1)
+        self.set_layout(THREE)
+
+    def set_layout(self, layout):
+        """Show as many card columns in Comparar fontes and Notas as the native panel has cards."""
+        layout = known(layout)
+        if layout == self.layout:
+            return
+        count = slot_count(layout)
+        for slot in range(MAX_SLOTS):
+            shown = slot < count
+            self.detail_table.columnconfigure(slot+2, weight=1 if shown else 0, uniform="cards" if shown else "")
+            self.notes_table.columnconfigure(slot, weight=1 if shown else 0, uniform="notes" if shown else "")
+            widgets = [self.detail_names[slot], self.notes_columns[slot]]+[row[slot] for row in self.detail_cells]
+            for widget in widgets:
+                widget.grid() if shown else widget.grid_remove()
+            if not shown:
+                self.hide_slot(slot)
+        self.layout = layout
+        self.detail_content = self.notes_content = None
+
+    def shown_slots(self):
+        return slot_count(self.layout)
 
     def toggle_button(self, parent, text, command, height=None):
         button = self.tk.Button(parent, text=text, command=command, bg=theme.TOGGLE_OFF_BG, fg=TEXT,
@@ -597,12 +628,13 @@ class CompactCards:
                 cell["frame"].pack_forget()
         self.combo_layout[slot] = layout
 
-    def prepare(self, cards):
-        """Before drawing the slots of a frame: which strips have content, from all three cards.
+    def prepare(self, cards, layout=THREE):
+        """Before drawing the slots of a frame: which strips have content, from all the cards.
 
         cards holds one entry per slot, None for a hidden slot, so every slot of the same frame
         gets the same strip height instead of reading the other slots from the previous frame.
         """
+        self.set_layout(layout)
         for slot, card in enumerate(cards):
             self.strip_data[slot] = bool(combo_summary(card) or linked_item_cells(card))
             self.strip_items[slot] = bool(linked_item_cells(card))
@@ -679,7 +711,7 @@ class CompactCards:
 
     def render_slot(self, slot, name, card, game, owned=(), group=None):
         ox, oy = (game["x"], game["y"]) if game else (0, 0)
-        x = ox+CENTERS[slot]-HEADER_WIDTH//2
+        x = ox+centers(self.layout)[slot]-HEADER_WIDTH//2
         self.cards[slot], self.names[slot] = card, name
         window, widgets, _ = self.headers[slot]
         summary = combo_summary(card)
@@ -732,9 +764,10 @@ class CompactCards:
         if not self.notes_open:
             self.notes.withdraw()
             return
+        count = self.shown_slots()
         sections = [observation_sections(card, self.item_name) if name != "—" else [("", "—")]
-                    for name, card in zip(self.names, self.cards)]
-        content = (tuple(self.names), tuple(tuple(column) for column in sections))
+                    for name, card in zip(self.names[:count], self.cards[:count])]
+        content = (tuple(self.names[:count]), tuple(tuple(column) for column in sections))
         if content != self.notes_content:
             previous = self.notes_content
             for slot, (name, text, column) in enumerate(zip(self.notes_names, self.notes_texts, sections)):
@@ -744,7 +777,8 @@ class CompactCards:
                 self.write_notes(text, column)
             self.notes_content = content
         ox, oy = (game["x"], game["y"]) if game else (0, 0)
-        self.show(self.notes, ox+437, oy+204, 1046, 488, interactive=True)
+        left, width = PANEL_SPAN[self.layout]
+        self.show(self.notes, ox+left, oy+204, width, 488, interactive=True)
 
     def render_groups(self, visible, options, active, manual, root_x, y):
         """manual: True when the player chose; 'items' or 'common' (or False) when automatic."""
@@ -785,9 +819,10 @@ class CompactCards:
         if not self.details_open:
             self.details.withdraw()
             return
-        rows = comparison_rows(self.cards)
-        best = comparison_best(self.cards)
-        content = (tuple(self.names), tuple(tuple(values) for _, values in rows), tuple(best))
+        count = self.shown_slots()
+        rows = comparison_rows(self.cards[:count])
+        best = comparison_best(self.cards[:count])
+        content = (tuple(self.names[:count]), tuple(tuple(values) for _, values in rows), tuple(best))
         if content != self.detail_content:
             for label, name in zip(self.detail_names, self.names):
                 label.configure(text=self.clipped(label, name, 1, 240))
@@ -799,7 +834,8 @@ class CompactCards:
                     cell.configure(text=value, fg=color, font=(self.number_font, SIZE["label"]+1, "bold" if leader else "normal"))
             self.detail_content = content
         ox, oy = (game["x"], game["y"]) if game else (0, 0)
-        self.show(self.details, ox+437, oy+816, 1046, 260, interactive=True)
+        left, width = PANEL_SPAN[self.layout]
+        self.show(self.details, ox+left, oy+816, width, 260, interactive=True)
 
     def metadata(self):
         return {"tag_hwnds": [int(w[2]) for w in self.headers],

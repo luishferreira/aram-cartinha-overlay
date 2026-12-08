@@ -9,8 +9,10 @@ from tools.live.probe import capture, fetch_local, identify_champion, player_ide
 from tools.live.offer_reader import read_offer
 from tools.live.session_history import load_history, process_key
 from tools.live.common import normalized
+from tools.live.offer_layouts import (BUFFER_BOX, REFERENCE_BOX, THREE, card_layout, centers,
+                                      slot_count)
 from tools.live.visual_evidence import (AnimationDetector, EvidenceLedger, IconBank, PROBE_BOX, descriptor,
-                                      offer_occluded, panel_state, scoreboard_visible, self_tab_cells,
+                                      offer_occluded, panel_layout, scoreboard_visible, self_tab_cells,
                                       tooltip_card)
 from PIL import ImageGrab
 import numpy as np
@@ -73,6 +75,9 @@ class VisualCollector:
         self.api_at = 0
         self.last_tab_diagnostic = None
         self.last_ocr_error = None
+        # Panel layout last seen in this match (three or four cards): checked first by the probe.
+        self.layout_hint = THREE
+        self.mode_logged = None
 
     def bind(self, game):
         key = process_key(game)
@@ -100,6 +105,7 @@ class VisualCollector:
         self.tags = CardTags()
         self.app.offer_tags = [None]*3
         self.last_reading = None
+        self.layout_hint = THREE
         self.api_payload, self.api_at = None, 0
         self.last_tab_diagnostic = None
         self.last_ocr_error = None
@@ -153,19 +159,20 @@ class VisualCollector:
                 if not after or process_key(after) != process_key(game):
                     continue
                 now = time.monotonic()
-                panel = panel_state(image)
+                panel, layout = panel_layout(image, None, self.layout_hint)
                 tab = panel != "present" and self.tab_held(now) and scoreboard_visible(image)
                 if panel != "absent" or tab:
                     self.full_until = now+FULL_HOLD
                 cursor = self.app.host.cursor_position(game)
                 with self.app.lock:
                     self.bind(game)
+                    self.note_layout(layout)
                     self.sequence += 1
-                    self.latest = (self.key, self.sequence, now, image, panel, tab, cursor)
+                    self.latest = (self.key, self.sequence, now, image, panel, tab, cursor, layout)
                     self.app.tracker.visible = panel
-                    self.tags.frame(image,panel,now,panel == "present" and offer_occluded(image))
+                    self.tags.frame(image,panel,now,panel == "present" and offer_occluded(image, layout),layout)
                     self.app.offer_tags = copy.deepcopy(self.tags.tags)
-                    selected_slot = self.detector.update(image, now, panel)
+                    selected_slot = self.detector.update(image, now, panel, layout)
                     if panel == "present":
                         self.update_offer_context(image, now)
                     if selected_slot is not None:
@@ -182,7 +189,8 @@ class VisualCollector:
                         self.cells_at = 0
                         self.icon_votes.clear()
                     self.last_panel = panel
-                    self.buffer.append((now, image.crop((420,170,1500,770)).resize((540,300))))
+                    box = BUFFER_BOX[self.layout_hint]
+                    self.buffer.append((now, image.crop(box).resize(((box[2]-box[0])//2, (box[3]-box[1])//2))))
                     self.sample_count += 1
                     self.log_rate(now)
                     offer_active = panel != "absent" or self.detector.baseline is not None or self.tags.panel
@@ -198,6 +206,23 @@ class VisualCollector:
 
     def tab_held(self, now):
         return self.tab_at is not None and now-self.tab_at <= TAB_GRACE
+
+    def note_layout(self, layout):
+        """Remember the panel layout of this match; log when it changes (lock held)."""
+        if layout and layout != self.layout_hint:
+            self.app.log("offer_layout", layout=layout, previous=self.layout_hint)
+            self.layout_hint = layout
+
+    def note_mode(self, key, payload):
+        """Once per match: the game mode fields of the local API, to learn whether the four-card
+        matches can be told apart before the first offer. Diagnostic only; nothing depends on it."""
+        if key == self.mode_logged:
+            return
+        data = (payload or {}).get("gameData") or {}
+        if not data:
+            return
+        self.app.log("match_mode", **{name: data.get(name) for name in ("gameMode", "mapName", "mapNumber", "mapTerrain")})
+        self.mode_logged = key
 
     def probe_interval(self, now):
         return LIGHT_INTERVAL if now < self.burst_until else BACKGROUND_INTERVAL
@@ -222,7 +247,7 @@ class VisualCollector:
         after = self.app.host.foreground_game()
         if not after or process_key(after) != process_key(game):
             return True
-        panel = panel_state(probe, PROBE_BOX[:2])
+        panel = panel_layout(probe, PROBE_BOX[:2], self.layout_hint)[0]
         if panel != "absent" or (self.tab_held(time.monotonic()) and scoreboard_visible(probe, PROBE_BOX[:2])):
             self.full_until = time.monotonic()+FULL_HOLD
             return False
@@ -231,7 +256,7 @@ class VisualCollector:
             self.bind(game)
             self.sequence += 1
             # No image: the OCR worker only reads frames with an offer or the scoreboard.
-            self.latest = (self.key, self.sequence, now, None, panel, False, None)
+            self.latest = (self.key, self.sequence, now, None, panel, False, None, None)
             self.app.tracker.visible = panel
             if now-self.offer_started > .4:
                 self.app.tracker.offer = None
@@ -260,7 +285,7 @@ class VisualCollector:
         if not self.reference:
             return
         similarities = []
-        for x in (592,960,1328):
+        for x in centers(card_layout(self.cards)):
             box = (x-77,235,x+77,390)
             a, b = descriptor(self.reference.crop(box)), descriptor(image.crop(box))
             similarities.append(float((a*b).sum()) if a is not None and b is not None else 0)
@@ -275,9 +300,11 @@ class VisualCollector:
         self.last_selection_at = now
         card = None
         # Protect against a reroll occurring while the OCR result is in flight.
-        if self.cards and self.reference and self.before_effect and now-self.before_effect_at <= .6:
+        if (self.cards and self.reference and self.before_effect and now-self.before_effect_at <= .6
+                and slot < len(self.cards) and slot_count(card_layout(self.cards)) == len(self.cards)
+                and self.detector.layout == card_layout(self.cards)):
             similarities = []
-            for x in (592,960,1328):
+            for x in centers(card_layout(self.cards)):
                 box = (x-77,235,x+77,390)
                 a, b = descriptor(self.reference.crop(box)), descriptor(self.before_effect.crop(box))
                 similarities.append(float((a*b).sum()) if a is not None and b is not None else 0)
@@ -350,7 +377,8 @@ class VisualCollector:
                 if not fresh and not api_due:
                     self.app.stop.wait(.15)
                     continue
-                key, sequence, sampled_at, image, panel, tab, cursor = frame
+                key, sequence, sampled_at, image, panel, tab, cursor, *rest = frame
+                layout = rest[0] if rest else None  # Frames without a layout are three-card.
                 last_sequence = sequence
                 if api_due:
                     try:
@@ -374,6 +402,7 @@ class VisualCollector:
                         names = [active.get("riotIdGameName"), active.get("summonerName"), player_identity(active)]
                         self.player_names = {normalized(n.split("#")[0]) for n in names if n}
                         self.note_level(payload, time.monotonic())
+                        self.note_mode(key, payload)
                 if not fresh:
                     continue
                 if payload and payload.get("gameData", {}).get("gameMode") not in (None,"KIWI"):
@@ -385,7 +414,8 @@ class VisualCollector:
                 path = self.app.run / "ocr-input.bmp"
                 image.save(path)
                 ocr_started = time.monotonic()
-                screen = capture(path, True, native_titles=not tab, input_image=path, session=self.ocr_session)
+                screen = capture(path, True, native_titles=not tab, input_image=path, session=self.ocr_session,
+                                 title_layout=layout)
                 ocr_ms = round((time.monotonic()-ocr_started)*1000)
                 if screen.get("ocr_status") != "recognized":
                     raise RuntimeError("Windows OCR failed: "+str(screen.get("ocr_error") or screen.get("ocr_status") or "no status"))
@@ -393,7 +423,7 @@ class VisualCollector:
                     self.app.log("ocr_recovered")
                     self.last_ocr_error = None
                 screen.update(status="captured", width=1920, height=1080, panel_visibility=panel)
-                reading = read_offer(screen, self.app.names) if not tab else {"status":"unobserved", "reason":"scoreboard"}
+                reading = read_offer(screen, self.app.names, layout) if not tab else {"status":"unobserved", "reason":"scoreboard"}
                 with self.app.lock:
                     if key != self.key or self.latest is None or time.monotonic()-sampled_at > 5:
                         continue
@@ -450,7 +480,7 @@ class VisualCollector:
         path.mkdir(parents=True, exist_ok=True)
         reference = path / f"{signature}.png"
         if not reference.exists():
-            image.crop((430,190,1495,725)).save(reference)
+            image.crop(REFERENCE_BOX[card_layout(cards)]).save(reference)
             (path / f"{signature}.json").write_text(json.dumps(cards,ensure_ascii=False,indent=2),encoding="utf-8")
             self.app.log("offer_reference", cards=cards, path=str(reference))
         self.sync()

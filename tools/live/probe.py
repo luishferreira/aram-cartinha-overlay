@@ -101,16 +101,17 @@ def fetch_local():
         return json.load(response)
 
 
-def capture(destination, ocr, *, native_titles=False, input_image=None, session=None):
+def capture(destination, ocr, *, native_titles=False, input_image=None, session=None, title_layout=None):
     if os.name != "nt":
         return {"status": "unsupported_platform"}
     if session is not None and input_image is not None and ocr:
-        return session.recognize(input_image,native_titles=native_titles)
+        return session.recognize(input_image,native_titles=native_titles,title_layout=title_layout)
     command = powershell_script(Path(__file__).with_name("capture_game.ps1"), "-OutputPath", destination)
     if ocr:
         command.append("-Ocr")
     if native_titles:
         command.append("-NativeTitles")
+        command.extend(["-TitleLayout", title_layout or "three"])
     if input_image is not None:
         command.extend(["-InputImage", str(input_image)])
     result = run_system(command, capture_output=True, encoding="utf-8", errors="replace",

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from tools.live.common import normalized
+from tools.live.offer_layouts import THREE, TITLE_SLOTS, known
 
 
 def load_names(root):
@@ -19,15 +20,16 @@ def load_names(root):
     return names
 
 
-def read_offer(screen, names):
+def read_offer(screen, names, layout=THREE):
     if screen.get("status") != "captured" or screen.get("ocr_status") != "recognized":
         return {"status": "unobserved", "reason": "no_usable_frame"}
     width, height = screen.get("width"), screen.get("height")
     if (width, height) != (1920, 1080):
         return {"status": "unobserved", "reason": "layout_not_calibrated"}
-    # Native titles observed at y=436. Excludes OP.GG's titles at y~142,
-    # Blitz's tier badges at y~700 and the catalog widget on the left.
-    slots = [(430, 755), (795, 1125), (1165, 1495)]
+    # Native titles observed at y=436 (three cards) and y=417-444 (four cards, two-line titles
+    # included). Excludes OP.GG's titles at y~142 and Blitz's tier badges at y~700.
+    layout = known(layout)
+    slots = TITLE_SLOTS[layout]
     cards = []
     failures = []
     for slot, (left, right) in enumerate(slots):
@@ -45,7 +47,9 @@ def read_offer(screen, names):
             for value in [text] + ([text + " " + fragments[i + 1][1]] if i + 1 < len(fragments) else []):
                 for augment_id, name in names.get(normalized(value), {}).items():
                     candidates[augment_id] = {"id": augment_id, "catalog_name": name,
-                                              "ocr_text": value, "slot": slot}
+                                              "ocr_text": value, "slot": slot,
+                                              # Three-card records keep their old shape.
+                                              **({"layout": layout} if layout != THREE else {})}
         if len(candidates) != 1:
             failures.append({"slot": slot, "candidate_count": len(candidates),
                              "title_fragments": [text for _, text in fragments]})
@@ -54,7 +58,8 @@ def read_offer(screen, names):
     if failures:
         return {"status": "unobserved", "reason": "incomplete_or_ambiguous_titles",
                 **failures[0], "recognized_slots": cards, "failed_slots": failures}
-    if len({card["id"] for card in cards}) != 3:
+    if len({card["id"] for card in cards}) != len(slots):
         return {"status": "unobserved", "reason": "duplicate_candidates"}
-    return {"status": "observed", "source": "native_title_regions", "layout": "1920x1080-v1",
+    return {"status": "observed", "source": "native_title_regions",
+            "layout": "1920x1080-v1" if layout == THREE else "1920x1080-four-v1",
             "cards": cards, "temporal_confirmation": "not_implemented"}

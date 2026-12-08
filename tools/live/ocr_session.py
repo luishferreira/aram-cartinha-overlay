@@ -42,13 +42,14 @@ class OcrSession:
                 responses.put(None)
         threading.Thread(target=reader,daemon=True,name="mayhem-ocr-responses").start()
 
-    def recognize(self, image, native_titles=False):
+    def recognize(self, image, native_titles=False, title_layout=None):
         if self.process is None or self.process.poll() is not None:
             self.close()
             self._start()
         self.counter += 1
         try:
-            self.process.stdin.write(json.dumps({"id":self.counter,"image":str(Path(image).resolve()),"native_titles":native_titles})+"\n")
+            self.process.stdin.write(json.dumps({"id":self.counter,"image":str(Path(image).resolve()),"native_titles":native_titles,
+                                                 "title_layout":title_layout or "three"})+"\n")
             self.process.stdin.flush()
             line = self.responses.get(timeout=8)
             if line is None:

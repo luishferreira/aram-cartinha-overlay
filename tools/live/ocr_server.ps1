@@ -5,7 +5,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     $request = $null
     try {
         $request = $line | ConvertFrom-Json
-        $screen = & "$PSScriptRoot/capture_game.ps1" -OutputPath $request.image -InputImage $request.image -Ocr -NativeTitles:([bool]$request.native_titles)
+        $screen = & "$PSScriptRoot/capture_game.ps1" -OutputPath $request.image -InputImage $request.image -Ocr -NativeTitles:([bool]$request.native_titles) -TitleLayout ([string]$(if ($request.title_layout) { $request.title_layout } else { 'three' }))
         $screen = $screen | ConvertFrom-Json
         @{id=$request.id; screen=$screen} | ConvertTo-Json -Depth 16 -Compress
     } catch {

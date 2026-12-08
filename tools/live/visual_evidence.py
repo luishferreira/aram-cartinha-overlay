@@ -11,6 +11,8 @@ import numpy as np
 from PIL import Image
 
 from tools.live.common import normalized
+from tools.live.offer_layouts import (ANIMATION_LEFT, FOUR, LAYOUTS, REFERENCE_BOX, THREE, card_layout,
+                                      centers)
 
 
 # Every pixel panel_state/scoreboard_visible read lies inside this 1080p rectangle, so a
@@ -24,13 +26,32 @@ def calibrated(image, origin):
     return image.size == (PROBE_BOX[2]-PROBE_BOX[0], PROBE_BOX[3]-PROBE_BOX[1]) and tuple(origin) == PROBE_BOX[:2]
 
 
-def panel_state(image, origin=None):
+def panel_state(image, origin=None, prefer=THREE):
     """origin=None: full 1080p frame; origin=PROBE_BOX[:2]: the probe rectangle only."""
+    return panel_layout(image, origin, prefer)[0]
+
+
+def panel_layout(image, origin=None, prefer=THREE):
+    """(state, layout): state as panel_state; layout THREE/FOUR when present, else None.
+
+    Both layouts are read from the same pixels of the same capture (no extra screen grab);
+    prefer only decides which one is checked first, e.g. the layout already seen in this match.
+    """
     if not calibrated(image, origin):
-        return "uncalibrated"
+        return "uncalibrated", None
     a = np.asarray(image)
     ox, oy = origin or (0, 0)
     px = lambda x, y: a[y-oy, x-ox, :3]
+    states = {}
+    for layout in sorted(LAYOUTS, key=lambda value: value != prefer):
+        state = (three_card_state if layout == THREE else four_card_state)(a, px, origin is None)
+        if state == "present":
+            return "present", layout
+        states[layout] = state
+    return ("unknown" if "unknown" in states.values() else "absent"), None
+
+
+def three_card_state(a, px, full):
     dark = sum(bool(np.all(px(x, y) < [45, 60, 65])) for x in (590, 960, 1328) for y in (400, 620))
     top = sum(bool(np.all(px(x, 260) > [100, 85, 70])) for x in (440, 808, 1176))
     # Silver cards have dark grey lower borders; the old gold-oriented threshold
@@ -38,9 +59,40 @@ def panel_state(image, origin=None):
     lower = sum(bool(np.all(px(x, y) > [50, 50, 50])) for x in (440, 808, 1176) for y in (500, 650))
     if dark >= 5 and top == 3 and lower >= 4:
         return "present"
-    if origin is None and dark >= 5 and top == 3 and offer_hovered(a):
+    if full and dark >= 5 and top == 3 and offer_hovered(a):
         return "present"
     return "absent" if dark <= 2 or top == 0 else "unknown"
+
+
+# Four-card panel. Every point lies inside PROBE_BOX: the inner borders of the cards (x 558/626,
+# 926/994, 1295/1362) and empty parts of the card faces, between the icon, title, tag and
+# description (y 400 and 490). Gaps between cards show the map, so they are not read. The
+# three-card points (x 440, 808, 1176) fall inside the four-card faces. Measured on 08/12 over
+# the 102 real 1080p frames kept locally (three-card offers, selections, closed panels): none
+# read as a four-card panel; seven three-card panels read "unknown" here, but the three-card
+# rule finds them present first, so no extra full frame is taken.
+FOUR_DARK = tuple((x, y) for x in (500, 700, 850, 1050, 1220, 1390) for y in (400, 490))
+FOUR_BORDERS = (558, 626, 926, 994, 1295, 1362)
+# Outer borders of the side cards, full frames only. A hovered card's description box is
+# assumed to hide inner borders as in the three-card panel; not calibrated on a real frame.
+FOUR_HOVER_EDGES = ((258, 500), (258, 650), (1662, 500), (1662, 650))
+
+
+def four_card_state(a, px, full):
+    dark = sum(bool(np.all(px(x, y) < [45, 60, 65])) for x, y in FOUR_DARK)
+    top = sum(bool(np.all(px(x, 300) > [100, 85, 70])) for x in FOUR_BORDERS)
+    lower = four_card_lower(px)
+    if dark >= 10 and top == 6 and lower >= 10:
+        return "present"
+    if full and dark >= 10 and top == 6 and all(bool(np.all(a[y, x, :3] > [50, 50, 50]))
+                                                for x, y in FOUR_HOVER_EDGES):
+        return "present"
+    # Stricter than the three-card rule: an "unknown" probe costs a full frame.
+    return "unknown" if dark >= 8 and top >= 4 else "absent"
+
+
+def four_card_lower(px):
+    return sum(bool(np.all(px(x, y) > [50, 50, 50])) for x in FOUR_BORDERS for y in (500, 650))
 
 
 # Hovering a card opens its dark description box over the middle of the panel and hides the
@@ -55,13 +107,16 @@ def offer_hovered(a):
     return all(bool(np.all(a[y, x, :3] > [50, 50, 50])) for x, y in HOVER_EDGES)
 
 
-def offer_occluded(image):
+def offer_occluded(image, layout=THREE):
     """A present panel whose inner card faces are hidden by a hover description box."""
     if not calibrated(image, None):
         return False
     a = np.asarray(image)
+    if layout == FOUR:
+        lower = four_card_lower(lambda x, y: a[y, x, :3])
+        return lower < 10 and panel_layout(image, None, FOUR) == ("present", FOUR)
     lower = sum(bool(np.all(a[y, x, :3] > [50, 50, 50])) for x in (440, 808, 1176) for y in (500, 650))
-    return lower < 4 and panel_state(image) == "present"
+    return lower < 4 and panel_layout(image, None, THREE) == ("present", THREE)
 
 
 def scoreboard_visible(image, origin=None):
@@ -75,7 +130,11 @@ def scoreboard_visible(image, origin=None):
 
 
 class AnimationDetector:
-    """Experimental temporal classifier; emits slot only after the panel disappears."""
+    """Experimental temporal classifier; emits slot only after the panel disappears.
+
+    Thresholds were calibrated on the three-card panel; the four-card panel reuses them on its
+    own card positions until a real selection there is recorded.
+    """
     def __init__(self):
         self.baseline = None
         self.armed_at = None
@@ -86,32 +145,39 @@ class AnimationDetector:
         self.faces = None
         self.previous_faces = None
         self.stable_faces = 0
+        self.layout = THREE
 
     def reset(self):
         self.__init__()
 
-    def update(self, image, now, panel):
+    def update(self, image, now, panel, layout=None):
         a = np.asarray(image)
         if image.size != (1920, 1080):
             return None
+        if panel == "present" and layout and layout != self.layout:
+            # Another panel layout is another offer: nothing armed on the old positions survives.
+            self.reset()
+            self.layout = layout
+        xs = centers(self.layout)
         stats = []
-        for x in (470, 840, 1210):
+        for x in ANIMATION_LEFT[self.layout]:
             c = a[270:640, x:x + 240, :3]
             stats.append((float(c.mean()), float((c.max(axis=2) > 190).mean())))
         if panel == "present":
             if self.baseline is None or now - self.last_present > 2:
                 self.baseline = stats
                 self.armed_at = now
-                self.faces = [descriptor(image.crop((x-77,235,x+77,390))) for x in (592,960,1328)]
+                self.faces = [descriptor(image.crop((x-77,235,x+77,390))) for x in xs]
             self.last_present = now
         if self.baseline is None:
             return None
         if now - self.last_present > 2:
             self.reset()
             return None
-        slot = max(range(3), key=lambda s: stats[s][1])
-        current_faces = [descriptor(image.crop((x-77,235,x+77,390))) for x in (592,960,1328)]
-        others = [s for s in range(3) if s != slot]
+        slots = range(len(xs))
+        slot = max(slots, key=lambda s: stats[s][1])
+        current_faces = [descriptor(image.crop((x-77,235,x+77,390))) for x in xs]
+        others = [s for s in slots if s != slot]
         hit = (now - self.armed_at >= .3 and stats[slot][0] > self.baseline[slot][0] + 35
                and stats[slot][1] > max(.10, self.baseline[slot][1] + .07)
                and stats[slot][1] - max(stats[s][1] for s in others) > .09
@@ -126,7 +192,7 @@ class AnimationDetector:
         if self.pending:
             candidate = self.pending[0]
             others_visible = False
-            for index,x in enumerate((592,960,1328)):
+            for index,x in enumerate(xs):
                 if index == candidate:
                     continue
                 current = current_faces[index]
@@ -150,7 +216,9 @@ class AnimationDetector:
         self.previous_faces = current_faces
         if self.pending and panel == "absent" and now - self.pending[1] >= .12:
             selected_slot = self.pending[0]
+            layout = self.layout
             self.reset()
+            self.layout = layout  # The next offer of this match likely keeps the same layout.
             return selected_slot
         return None
 
@@ -216,8 +284,9 @@ class IconBank:
         self.cache.clear()
 
     def learn_offer(self, image, cards):
+        xs = centers(card_layout(cards))
         for c in cards:
-            x = (592, 960, 1328)[c["slot"]]
+            x = xs[c["slot"]]
             self.add(c["id"], image.crop((x - 72, 240, x + 72, 384)))
             self.add_offer(c["id"],image.crop((x-116,196,x+116,428)))
 
@@ -227,7 +296,7 @@ class IconBank:
                 cards=json.loads(p.read_text(encoding="utf-8"))
                 with Image.open(p.with_suffix(".png")) as crop:
                     image=Image.new("RGB",(1920,1080))
-                    image.paste(crop,(430,190))
+                    image.paste(crop,REFERENCE_BOX[card_layout(cards)][:2])
                 self.learn_offer(image,cards)
             except (OSError,ValueError,KeyError):
                 continue

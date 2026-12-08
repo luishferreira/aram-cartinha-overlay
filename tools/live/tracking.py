@@ -49,7 +49,7 @@ class DebugTracker:
                 self.offer = copy.deepcopy(reading["cards"])
                 self.offer_seen_at = now
                 if not self.pending:
-                    self.status = "Três cartas lidas na seleção nativa"
+                    self.status = f"{len(self.offer)} cartas lidas na seleção nativa"
             self.absent_count = 0
         else:
             self.candidate_signature = None
