@@ -6,6 +6,33 @@ Atualizado em 29/11/2026.
 
 Aplicativo privado para o usuário e amigos que jogam League of Legends, focado em ARAM Mayhem. Combina launcher pré-jogo, overlay, leitura automática de cartas, comparação de evidências, recomendações contextuais e importação de caminhos de itens para o Arsenal do cliente.
 
+Builds de Arena, fases 1 e 2 (10/12/2026, não commitado). Desenho em `docs/arena/design.md`, seção "Builds de Arena".
+- **Arsenal fica fora da v1:** os itens de Arena vêm com `displayInItemSets: false` no cliente. A build vai aparecer numa aba "Itens" do painel TAB.
+- **Coleta:** a OP.GG também coleta o catálogo de itens (`/api/meta/items?hl=`). Se esse catálogo falhar, a rodada fica sem itens, mas a OP.GG continua.
+- **Pesquisa:** esquema 3, com as tabelas `items`, `item_entries`, `item_entry_items`, `item_stats` e `item_scopes`.
+  - O grupo de cada item vem do que a OP.GG e o ArenaSweats publicam, nunca da faixa do ID.
+  - O item 0 da Blitz é excluído, e a exclusão fica registrada.
+  - Se a leitura dos itens falhar, a pesquisa sai sem itens e as cartas seguem.
+  - O runtime aceita os esquemas 2 e 3 e ainda não lê itens, então o pacote de cartas não muda.
+- **Rodada nova:** `data/arena/intake/2026-12-10/`, com as 3 fontes completas.
+  - A run `2026-12-10-e12284910569` está ok, mas **não foi ativada**.
+  - Ela tem 191 itens: 48 prismáticos, 8 botas, 119 lendários e 16 sem grupo, sem conflitos.
+- **Revisão e testes:**
+  - O rules-reviewer foi aplicado.
+  - O test-writer criou `tests/test_spec_arena_items.py` e ajustou `test_spec_arena_runtime/pipeline/acquire`.
+  - Os 392 testes de Arena passam.
+- **Fase 3 (10/12/2026, não commitada):** o pacote de runtime ganhou o esquema 2, com cartas e itens; o leitor do app abre os esquemas 1 e 2 (`champion_items`, `has_items`).
+  - O canal publica as duas versões da mesma pesquisa numa única atualização do índice. O app novo ordena por data e depois por esquema (`channel.rank`), e as beta.5/6 continuam recebendo o esquema 1.
+  - Portões de itens: `item_sources_present`, `items_in_catalog`, `item_rows` e `no_champion_lost_items`. O `first_items` só passa com `--first`, então **a primeira publicação com itens precisa de um disparo manual do workflow com `first`**, depois do push.
+  - O job diário monta e publica os dois esquemas (`generations`).
+  - Revisões: o rules-reviewer foi aplicado. O test-writer criou `tests/test_spec_arena_items_pack.py` e ajustou `channel/items/aliases`. Os 633 testes `test_spec_arena_*` passam.
+  - Decisão do usuário: manter os itens. Um app com esquema 2 nunca volta para o esquema 1 (`channel.replaces`).
+- **Teste do Arsenal na Arena (10/12):** três conjuntos "TESTE Arena A/B/C" foram gravados no cliente para todos os campeões, pelo `data/local/arena-qa/itemset_probe.py`. Falta jogar uma Arena e ver quais aparecem na loja; depois, rodar `itemset_probe.py remove`.
+- **Limpeza feita a pedido do usuário:** apagados os arquivos antigos do Blitz `Config/Global/Recommended/!!!blitz-0.json` e `!!!blitz-1.json` (arsenais "Blitz: Crit Aphelios", que valiam para todo campeão).
+- **Aba Arena no launcher (10/12, não commitada):** `tools/arena/launcher.py` mostra os 173 campeões por fonte (tier, média, top, 1º lugar, escolha, jogos), mais um detalhe com as três fontes. A janela importa só esse módulo, dentro de um try. Ainda sem cartas e sem build. Os testes novos são `test_spec_arena_launcher.py` e o de isolamento atualizado; os 692 `test_spec_arena_*` passam. A janela só foi medida (layout cabe), nunca vista na tela.
+- **Próximo:** fase 4, a aba Itens no painel TAB. A suíte completa (test-runner) roda no fim da feature.
+- **Ideia do usuário, decisão pendente:** uma aba Arena no launcher, com campeões por fonte, melhores cartas, build e depois duplas (`synergies`/`teammates`/"Best partners"). Para isso o launcher teria que importar um módulo de Arena, o que muda a fronteira entre Mayhem e Arena.
+
 Testes (10/12/2026, commit 67e7b29), liberados pelo usuário:
 - Suíte completa: 1631 testes, todos ok depois da correção do `tree_snapshot` (o tamanho de pasta no NTFS oscila); 8 pulados.
   - 6 de janela só rodam com `ARAM_CARTINHA_GUI_TESTS=1`; com a variável, passaram.

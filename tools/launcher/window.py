@@ -28,8 +28,9 @@ IMPORT_PILLS={'Arsenais prontos':'ok','Importação pendente':'warn'}
 
 
 class Launcher:
-    def __init__(self,master,stop,on_exit,*,root=None,demo=False,on_overlay=None,on_data=None):
+    def __init__(self,master,stop,on_exit,*,root=None,demo=False,on_overlay=None,on_data=None,log=None):
         self.stop,self.on_exit,self.demo = stop,on_exit,demo
+        self.log = log or (lambda *a,**k:None)
         self.root = Path(root or app_root())
         self.data = ChampionData(self.root)
         self.bundle,self.manifest = load_export(self.root)
@@ -100,7 +101,7 @@ class Launcher:
         self.exit_button.pack(side='right')
         nav=tk.Frame(w,bg=BG,padx=theme.SPACE['xl']-theme.SPACE['xs']);nav.pack(fill='x')
         self.nav_buttons={}
-        for key,label in [('select','Campeões'),('updates','Atualizações')]:
+        for key,label in [('select','Campeões'),('arena','Arena'),('updates','Atualizações')]:
             frame,button=self.tab(nav,label,lambda page=key:self.set_page(page))
             frame.pack(side='left',padx=(0,theme.SPACE['lg']));self.nav_buttons[key]=button
         tk.Frame(w,bg=theme.DIVIDER,height=1).pack(fill='x',padx=theme.SPACE['xl'])
@@ -112,6 +113,14 @@ class Launcher:
         self.select_page=tk.Frame(self.content,bg=BG)
         self.update_page=tk.Frame(self.content,bg=PANEL,padx=theme.SPACE['xl'],pady=theme.SPACE['xl'])
         self.build_selection()
+        # Arena lives in tools/arena; a failure there leaves only this tab empty.
+        try:
+            from tools.arena.launcher import ArenaTab   # inside the guard: an import error empties only the tab
+            self.arena_tab=ArenaTab(self.content,photo=self.portraits.photo,log=self.log)
+            self.arena_page=self.arena_tab.frame
+        except Exception as error:
+            self.log('arena_tab_failed',error=f'{type(error).__name__}: {error}'[:300])
+            self.arena_tab=None;self.arena_page=tk.Frame(self.content,bg=BG)
         self.build_updates()
         self.set_page('select')
 
@@ -296,8 +305,11 @@ class Launcher:
             button.configure(fg=theme.TAB_ACTIVE_FG if active else theme.TAB_IDLE_FG,
                              font=(theme.TEXT_FONT,11,'bold' if active else 'normal'))
             button.indicator.configure(bg=theme.TAB_INDICATOR if active else BG)
-        self.select_page.pack_forget();self.update_page.pack_forget()
+        self.select_page.pack_forget();self.update_page.pack_forget();self.arena_page.pack_forget()
         if page=='select':self.select_page.pack(fill='both',expand=True)
+        elif page=='arena':
+            self.arena_page.pack(fill='both',expand=True)
+            if self.arena_tab:self.arena_tab.show()
         else:self.update_page.pack(fill='x',anchor='n')
 
     def search_champion(self,event=None):

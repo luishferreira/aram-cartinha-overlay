@@ -6,6 +6,8 @@ Regras (costura ampliada, decisão do usuário de 10/12/2026):
 - O casco do app (tools/live/debug_overlay.py e tools/launcher/state.py) pode importar só
   tools.arena.mode (detecção) e tools.arena.overlay (painel).
 - O build (tools/release/build_windows.py) pode importar só tools.arena.channel.
+- A janela do launcher (tools/launcher/window.py) pode importar só tools.arena.launcher
+  (Ampliação de 10/12/2026, aba "Arena"); o import fica dentro da proteção da aba.
 - Nenhum outro módulo do Mayhem importa tools.arena.
 - Nenhum módulo do Mayhem (casco e build incluídos) cita data/arena ou runtime-arena: quem
   conhece o caminho é o canal de Arena.
@@ -26,7 +28,10 @@ SHELL = ('tools/live/debug_overlay.py', 'tools/launcher/state.py')
 ALLOWED_SEAM = {'tools.arena.mode', 'tools.arena.overlay'}
 BUILD = 'tools/release/build_windows.py'
 ALLOWED_BUILD = {'tools.arena.channel'}
-SEAMS = {**{name: ALLOWED_SEAM for name in SHELL}, BUILD: ALLOWED_BUILD}
+LAUNCHER_WINDOW = 'tools/launcher/window.py'
+ALLOWED_LAUNCHER = {'tools.arena.launcher'}
+SEAMS = {**{name: ALLOWED_SEAM for name in SHELL}, BUILD: ALLOWED_BUILD,
+         LAUNCHER_WINDOW: ALLOWED_LAUNCHER}
 
 # referências a caminhos de dados da Arena, em qualquer forma comum de escrever
 PATH_PATTERNS = (
@@ -124,6 +129,15 @@ class ImportClassifierSelfTest(unittest.TestCase):
         self.assertNotIn('tools.arena.mode', ALLOWED_BUILD)
         self.assertNotIn('tools.arena.overlay', ALLOWED_BUILD)
 
+    def test_launcher_seam_is_only_arena_launcher(self):
+        # Ampliação 10/12/2026: a janela importa tools.arena.launcher "e só ele"
+        self.assertEqual({'tools.arena.launcher'}, ALLOWED_LAUNCHER)
+        self.assertNotIn('tools.arena.launcher', ALLOWED_SEAM)
+        self.assertNotIn('tools.arena.launcher', ALLOWED_BUILD)
+        self.assertEqual(['tools.arena.launcher'], self.classify(
+            'def f():\n    try:\n        from tools.arena.launcher import ArenaTab\n'
+            '    except Exception:\n        pass\n'))
+
 
 class MayhemDoesNotImportArenaTests(unittest.TestCase):
     def test_mayhem_packages_exist(self):
@@ -161,6 +175,11 @@ class MayhemDoesNotImportArenaTests(unittest.TestCase):
     def test_build_imports_only_channel(self):
         # "Ampliação": o build pode importar tools.arena.channel, e só ele
         extra = [m for m in imports_of(ROOT / BUILD) if m not in ALLOWED_BUILD]
+        self.assertEqual(extra, [])
+
+    def test_launcher_window_imports_only_arena_launcher(self):
+        # Ampliação 10/12/2026: nada de channel/overlay/mode nem do pacote inteiro na janela
+        extra = [m for m in imports_of(ROOT / LAUNCHER_WINDOW) if m not in ALLOWED_LAUNCHER]
         self.assertEqual(extra, [])
 
     def test_no_mayhem_file_outside_seams_mentions_tools_arena_module_path(self):

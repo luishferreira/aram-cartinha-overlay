@@ -208,6 +208,101 @@ python -m tools.arena.runtime status
   - **Calibração:** leituras que falham são registradas uma vez (`arena_offer_unread`, com os fragmentos de título).
 - **A confirmar com prints e partida real:** a moldura e as alturas na Arena, a largura da etiqueta (340 px) e se a escolha da carta deve ser registrada num histórico próprio de Arena.
 
+## Builds de Arena (fase 6, desenho de 10/12/2026, não implementado)
+
+Objetivo: mostrar os itens que cada fonte publica para o campeão, com as métricas dela, do mesmo jeito que as cartas. Sem score e sem média entre fontes.
+
+### O que já temos coletado (rodada 2026-12-09, sem coleta nova)
+
+| Fonte | Onde | Grupos | Métricas por entrada | Cobertura |
+|---|---|---|---|---|
+| OP.GG (16.23) | `champion-<id>-16.23.json`, mesma resposta das cartas | `core_items` (15 combinações de 3 itens, em ordem), `boots` (7), `prism_items` (6–10), `last_items` (30); `starter_items` vem vazio | `play`, `win`, `first_place`, `total_place`, `pick_rate` | 173/173 |
+| Blitz (16.24) | `champion-<id>.json`, mesma resposta das cartas | sem grupos: um mapa item → métricas (mediana 86 itens) | `tier`, `tier_filtered`, `avg_placement`, `top_1/2/4_percent`, `pick_rate`, `num_games`, `num_duos` | 173/173 |
+| ArenaSweats (26.24) | `champion-<slug>.html`, mesma página das cartas | `#items`: prismáticos e lendários em faixas ("Early · Round 2 pick", "Late · usually third or later", "Any time"…); `#boots`; `#build` (build recomendada: itens principais, melhores prismáticos, botas) | tier (S+…D), `Pick`, `Top 3`, `Win` (1º lugar), como publicados | 173/173 (75–105 itens) |
+
+Observações, não conclusões:
+- A maioria dos IDs é de itens próprios da Arena: `22xxxx` e `44xxxx`. São itens diferentes dos de Summoner's Rift (`223089` ≠ `3089`, preço 2500 × 3500).
+- Também aparecem IDs de 4 dígitos, iguais aos de Summoner's Rift (813 ocorrências na Blitz e 259 na OP.GG; por exemplo `3330`, `3400`, `4010`). Eles ficam com o mesmo ID, no grupo que o catálogo der, e só existem nos dados de Arena: o Mayhem não passa a vê-los por compartilhar o namespace `item:game`.
+- A Blitz traz o item `0` em todos os 173 campeões (no Jax, pick 0,45 e 15.614 jogos). Provavelmente é um espaço vazio. A exclusão é uma decisão explícita da pesquisa, com a contagem registrada numa observação de qualidade, não um filtro silencioso.
+- `win` e `total_place` da OP.GG seguem a regra das cartas: nome publicado, significado a confirmar. Nada é derivado deles (por exemplo `total_place / play`) até o significado ser confirmado; o painel mostra os valores publicados.
+- As listas da OP.GG têm tamanho fixo (`core_items` 15, `last_items` 30, `boots` 7, `prism_items` até 10). O recorte guarda o tamanho, e a ausência vale "não listado", não "sem uso", igual às cartas.
+- A Blitz publica `tier` e `tier_filtered` por item. Os dois ficam guardados como publicados; o painel ordena por `tier`, e o sentido da escala segue a confirmar, como nas cartas.
+- O agrupamento da build recomendada do ArenaSweats é editorial da fonte: mostrar como "recomendada pelo ArenaSweats", sem tratar como prova.
+
+### Arsenal: não importar na v1
+
+No catálogo do cliente instalado (10/12/2026), as versões de Arena dos itens vêm com `displayInItemSets: false`. Exemplos: `223089` Rabadon, `223020` Sapatos do Feiticeiro e o prismático `447113`. Os itens `3089`, de Summoner's Rift, vêm com `true`. Além disso, os prismáticos são escolhidos numa oferta e não comprados na loja. Por isso:
+- a v1 **não grava conjuntos de itens** na Arena. O importador do Mayhem (`tools/items/`) continua só com a fila 2400 e não ganha nenhum ramo de Arena;
+- trocar `22xxxx` pelo ID de Summoner's Rift seria correspondência por prefixo, o que as regras proíbem;
+- a marca `displayInItemSets: false` não prova nada sozinha: a build do Mayhem que já importamos tem 4 itens com ela (por exemplo `124011` e `771001`), e ninguém conferiu se eles aparecem;
+- teste em andamento (10/12/2026): `data/local/arena-qa/itemset_probe.py` gravou no cliente três conjuntos para todos os campeões. A tem itens de Arena no mapa 30, B os mesmos itens em todos os mapas e C itens normais no mapa 30, como controle. Backup em `data/local/arena-qa/itemset-probe/`; para tirar, `itemset_probe.py remove`;
+- a confirmar numa partida real: se a loja da Arena mostra algum conjunto de itens (mapa 30). Se mostrar, a importação vira um módulo próprio em `tools/arena/`, com UIDs, backup e verificação próprios. Ela não reaproveitaria o `Importer` do Mayhem por parâmetro.
+
+### Pipeline e pacote
+
+- **Catálogo de itens (autoridade de nome e ícone):** `lol-api-champion.op.gg/api/meta/items?hl=en_US|pt_BR`, coletado na pesquisa, nunca o catálogo do cliente local (ele não existe no CI). Confirmado em 10/12/2026, uma requisição por idioma: 200, 905 itens, `meta.version` 16.24. Campos: `id`, `name`, `image_url`, `gold`, `stats`, `description`, `depth`, `from_items`/`into_items`, `is_mythic` e, em parte dos itens, `availability.map_ids`.
+  - Cobertura sobre a rodada 2026-12-09: todos os IDs da OP.GG (176) e do ArenaSweats (177) têm nome nos dois idiomas. Da Blitz, 184 de 185; o que falta é o `0`.
+  - Sem nome publicado, o item aparece pelo ID.
+  - O catálogo entra numa rodada de coleta nova; a `2026-12-09` fica como está.
+- **Grupo do item (prismático, botas, outros):** nenhum catálogo publica a raridade. Nem o da OP.GG, nem o do cliente: os prismáticos `447113` e `226693` não têm marca; só `categories: Boots` existe, e só no cliente local. Por isso o grupo vem do que as fontes publicam:
+  - OP.GG: as listas `prism_items` e `boots`;
+  - ArenaSweats: o `data-kind` de cada linha da tabela de itens (`prismatic`, `legendary`, `boots`). A rodada 2026-12-09 foi conferida com o ícone prismático e a seção `#boots`, e os dois batem com o `data-kind`.
+  - Na rodada 2026-12-09 as duas não se contradizem. Prismáticos: OP.GG 46, ArenaSweats 48 (os dois a mais, `226630` e `226693`, são "não listados" na OP.GG, que corta em até 10). Botas: OP.GG 7, ArenaSweats 8 (`223005` a mais). Nenhum item aparece como bota numa fonte e prismático na outra.
+  - A Blitz não publica grupo. Os itens dela usam o grupo atestado pelas outras duas. Se as fontes se contradisserem, o grupo é `conflict`; se nenhuma atestar, `unattested`.
+  - "Lendário" só aparece quando o ArenaSweats publica a palavra (só ele atesta `legendary`). As colunas `opgg_group` e `arenasweats_group` guardam quem atestou o quê.
+  - Nunca por faixa de ID nem por preço.
+  - A OP.GG também publica itens genéricos, como `220001`–`220006` "Item Lendário de Lutador/Atirador/…" e `220007` "Item Prismático". Eles ficam como publicados, sem grupo.
+- **Identidade:** `item:game:<id>` com o ID exato que a fonte publica. Sem correspondência por nome nem por prefixo. Um ID que não está no catálogo vira `item:<fonte>:<id>` e entra em `identities`, contado na verificação. O nome em inglês do ArenaSweats só confere o ID; se divergir do catálogo, o item também fica namespaced pela fonte.
+- **Pesquisa (esquema 3, implementado em 10/12/2026):** run nova, nada reescrito; as tabelas de cartas não mudam. Tabelas novas:
+  - `items`: ID, nomes en/pt, grupo atestado por fonte e grupo final;
+  - `item_entries`: uma entrada por fonte, campeão, lista publicada e posição. Listas: OP.GG `core_items`/`boots`/`prism_items`/`last_items`/`starter_items`; Blitz `items`; ArenaSweats `item-list:<kind>` e `recommended:core|prismatic|boots`;
+  - `item_entry_items`: os itens de cada entrada, na ordem da fonte (três no núcleo da OP.GG);
+  - `item_stats`: métrica e valor de cada entrada, como publicados;
+  - `item_scopes`: tamanho das listas e rótulos originais do ArenaSweats, por recorte. Fica fora de `scopes`, para não mudar o pacote de cartas.
+- **Falha nos itens:** se a leitura dos itens falhar (mudança no HTML ou no JSON), a run sai sem itens, com o aviso `items_read`, e as cartas seguem. Rodadas sem o catálogo de itens, ou com ele em um idioma só, também saem sem itens.
+  - Na coleta, erro no catálogo de itens (404/5xx, rede) fica em `item_catalog_errors` e não para a OP.GG. Bloqueio (401/403/429) para a fonte inteira, como sempre.
+- **Primeira run com itens:** `2026-12-10-e12284910569` (rodada 2026-12-10, não ativada). 173 campeões com itens nas três fontes, 191 itens (48 prismáticos, 8 botas, 119 lendários, 16 sem grupo, 0 conflitos), 48.273 entradas e 345.385 valores.
+- **Runtime na fase 2:** aceita pesquisa de esquema 2 ou 3; o pacote de cartas fica igual.
+- **Runtime (fase 3, implementado em 10/12/2026):** `runtime build --schema 1|2` (padrão 2). O esquema 2 tem as tabelas de cartas iguais às do esquema 1 e mais `items`, `item_scopes`, `item_entries`, `item_entry_items` e `item_values`, com chaves inteiras.
+  - Os digests do manifesto cobrem as cartas e os itens (valores, entradas com seus itens, catálogo e recortes), e o `verify` compara tudo com a pesquisa.
+  - O esquema 2 exige uma pesquisa de esquema 3. A mesma pesquisa gera duas gerações, uma por esquema, com o mesmo conteúdo de cartas. As chaves internas podem mudar: as métricas de itens entram em `metrics`, e um campeão que só tem itens entra em `champions`. O leitor busca sempre por ID e nome de métrica.
+  - O banco vai de 14 para 28 MB; o zip, de 5,8 para cerca de 11 MB.
+- **Leitor do app:** abre os esquemas 1 e 2. `has_items` diz se o pacote tem itens, e `champion_items(campeão, fonte)` devolve as listas da fonte na ordem dela, com o tamanho das listas e os rótulos originais (`lists`). Com pacote de esquema 1, o painel mostra "sem builds".
+- **Apps já instalados (beta.6 e anteriores):** o canal deles só aceita `runtime_schema` 1. Por isso o publicador manda as duas versões da mesma pesquisa (1 só com cartas, 2 com cartas e itens) numa única atualização do índice.
+  - Uma atualização só evita que um índice em cache apague o pacote publicado logo antes.
+  - Cada app pega a sua versão. O app novo ordena por data da pesquisa e, na mesma pesquisa, prefere o esquema 2 (`channel.rank`). Isso vale para o índice e para a escolha entre o pacote embutido e o baixado.
+  - O esquema 1 deixa de ser publicado quando o usuário decidir, e isso fica registrado na nota da release.
+- **Canal e publicação:** cada pacote é comparado com o último publicado do mesmo esquema. Um esquema 2 sem antecessor é comparado nas cartas com o esquema 1, e "mais novo" aceita a mesma pesquisa em esquema mais rico.
+  - Portões de itens: `item_sources_present`; `items_in_catalog:<fonte>`, que bloqueia com mais de 10% dos itens fora do catálogo; `item_rows:<fonte>`, que bloqueia com perda de mais de 10%; e `no_champion_lost_items:<fonte>`.
+  - A troca de patch da fonte afrouxa os portões de comparação.
+  - Sem esquema 2 publicado para comparar (a primeira vez, ou o último saiu do índice pela retenção), o portão `first_items` só passa com `--first` explícito. A primeira publicação com itens precisa de um disparo manual com `first`.
+  - Um pacote que passa é publicado mesmo se o outro falhar; o relatório só fica ok com os dois passando.
+  - **Decisão do usuário (10/12/2026): manter os itens.** Um app com pacote de esquema 2 nunca troca para um de esquema 1, nem de pesquisa mais nova (`channel.replaces`). Se os itens quebrarem, ele fica com as builds e as cartas antigas até um esquema 2 voltar. Vale também para a escolha entre embutido e baixado. Apps antigos seguem recebendo o esquema 1.
+- **Job diário:** com pesquisa de esquema 3, monta os pacotes 1 e 2 e publica os dois (`generations` no registro). `--resume` publica os dois.
+- **Verificação:** o `verify` da pesquisa confere as contagens, as referências entre as tabelas de itens e que todo item namespaced pela fonte esteja em `identities`. A cobertura por fonte é um aviso do build (`item_coverage:<fonte>`); os portões de publicação entram na fase 3. O data-auditor confere na ativação local e na primeira publicação.
+
+### Painel (TAB)
+
+- O painel de Arena ganha uma segunda aba, **Itens**, ao lado de **Cartas**. Clicar no nome da fonte continua trocando a fonte.
+- Por fonte, na ordem e nos grupos dela:
+  - OP.GG: 3 núcleos mais jogados, botas e prismáticos;
+  - Blitz: por `tier` e colocação média, nos grupos atestados (prismáticos, botas, outros e "sem grupo");
+  - ArenaSweats: build recomendada, depois prismáticos "early/late" e botas.
+- Cada linha mostra ícone, nome e as métricas da própria fonte. Cabe na mesma largura do painel atual.
+- As etiquetas das cartas e a leitura das ofertas não mudam.
+
+### Isolamento
+
+Tudo fica em `tools/arena/` (acquire, adapters, pipeline, runtime, runtime_reader, panel) e em `data/arena`/`data/runtime-arena`. A costura atual não muda: o casco continua importando só `mode` e `overlay`, e o build continua importando só `channel`. O teste de isolamento ganha o caso "o Mayhem não lê itens de Arena", inclusive os de ID igual aos de Summoner's Rift.
+
+### Fases
+
+1. ~~Confirmar a rota e os campos do catálogo de itens da OP.GG.~~ Feito em 10/12/2026 (acima). A cópia de conferência ficou fora do projeto; a coleta oficial vai numa rodada nova.
+2. ~~Coletor do catálogo, adaptadores e esquema da pesquisa; run nova a partir de uma rodada nova.~~ Feito em 10/12/2026 (não commitado).
+3. ~~Runtime, leitor e portões do canal, com publicação em paralelo dos esquemas 1 e 2.~~ Feito em 10/12/2026 (não commitado). Falta o data-auditor na primeira publicação com itens.
+4. Aba Itens no painel; preview com `--demo`.
+5. Partida real: conferir o painel e se a loja da Arena mostra conjuntos de itens.
+
 ## Decisões pendentes
 
 1. **METAsrc:** decidido em 09/12/2026, fica fora da coleta automática (403 a cliente HTTP, robots bloqueia `/api/`). Só entra se a METAsrc liberar acesso.
@@ -223,3 +318,12 @@ python -m tools.arena.runtime status
 3. Detecção de modo no LCU e painel de evidência no overlay (sem OCR: escolha pelo campeão).
 4. OCR da tela de cartas da Arena, com prints reais.
 5. Atualização diária separada e release.
+
+
+## Aba Arena no launcher (10/12/2026)
+
+`tools/arena/launcher.py`: lista dos 173 campeões, uma fonte por vez (ArenaSweats, Blitz, OP.GG), e um detalhe com as três fontes lado a lado, cada uma com a própria escala. Sem cartas nem build por enquanto.
+- Ordem "Ranking da fonte": ArenaSweats por Top 3 (não publica tier de campeão); Blitz por tier e depois colocação média; OP.GG por tier e depois `rank`. Também "Colocação média" e "Nome". Campeão sem dado da fonte fica no fim com '—'.
+- Tier 1 é o melhor, para campeões, nas duas fontes. Observado no pacote de 10/12: OP.GG tier 1 = ranks 1–38; Blitz, colocação média de 3,33 (T1) a 3,66 (T5), monotônica. Para cartas, a escala da Blitz segue a confirmar.
+- 1º lugar da OP.GG = `first_place / play` (mesma fonte e escopo; média ≈16,7%, perto dos 16,5% do `top_1_percent` da Blitz). É a única métrica derivada; `win` e `total_place` seguem sem derivação.
+- `pick_rate` da Blitz é outra escala (média ≈0,6%, fatia por jogador) que a escolha das outras duas (≈10%, provável presença por partida, a confirmar). Por isso a Blitz mostra o nome publicado `pick_rate`, e não "Escolha".

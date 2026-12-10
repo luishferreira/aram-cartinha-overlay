@@ -131,7 +131,7 @@ class DebugApp:
         self.launcher = None
         if not args.demo:
             from tools.launcher.window import Launcher
-            self.launcher = Launcher(self.root,self.stop,self.close,root=ROOT,on_data=self.reload_data)
+            self.launcher = Launcher(self.root,self.stop,self.close,root=ROOT,on_data=self.reload_data,log=self.log)
             try:   # Arena's own data channel: a failure here never touches the Mayhem data
                 from tools.arena.overlay import start_data_updates
                 self.arena_updates = start_data_updates(self.stop, self.log)
