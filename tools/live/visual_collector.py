@@ -160,7 +160,8 @@ class VisualCollector:
                 if not after or process_key(after) != process_key(game):
                     continue
                 now = time.monotonic()
-                panel, layout = panel_layout(image, None, self.layout_hint)
+                # Arena cards sit a few pixels off Mayhem's; the previous frame's match decides.
+                panel, layout = panel_layout(image, None, self.layout_hint, arena=self.arena_match(self.key))
                 tab = panel != "present" and self.tab_held(now) and scoreboard_visible(image)
                 if panel != "absent" or tab:
                     self.full_until = now+FULL_HOLD
@@ -260,7 +261,7 @@ class VisualCollector:
         after = self.app.host.foreground_game()
         if not after or process_key(after) != process_key(game):
             return True
-        panel = panel_layout(probe, PROBE_BOX[:2], self.layout_hint)[0]
+        panel = panel_layout(probe, PROBE_BOX[:2], self.layout_hint, arena=self.arena_match(self.key))[0]
         if panel != "absent" or (self.tab_held(time.monotonic()) and scoreboard_visible(probe, PROBE_BOX[:2])):
             self.full_until = time.monotonic()+FULL_HOLD
             return False

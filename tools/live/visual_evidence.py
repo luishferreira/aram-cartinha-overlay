@@ -31,17 +31,20 @@ def panel_state(image, origin=None, prefer=THREE):
     return panel_layout(image, origin, prefer)[0]
 
 
-def panel_layout(image, origin=None, prefer=THREE):
+def panel_layout(image, origin=None, prefer=THREE, arena=False):
     """(state, layout): state as panel_state; layout THREE/FOUR when present, else None.
 
     Both layouts are read from the same pixels of the same capture (no extra screen grab);
     prefer only decides which one is checked first, e.g. the layout already seen in this match.
+    arena=True (Arena matches only) checks the Arena card borders first; Mayhem never passes it.
     """
     if not calibrated(image, origin):
         return "uncalibrated", None
     a = np.asarray(image)
     ox, oy = origin or (0, 0)
     px = lambda x, y: a[y-oy, x-ox, :3]
+    if arena and arena_card_state(px) == "present":
+        return "present", THREE
     states = {}
     for layout in sorted(LAYOUTS, key=lambda value: value != prefer):
         state = (three_card_state if layout == THREE else four_card_state)(a, px, origin is None)
@@ -49,6 +52,20 @@ def panel_layout(image, origin=None, prefer=THREE):
             return "present", layout
         states[layout] = state
     return ("unknown" if "unknown" in states.values() else "absent"), None
+
+
+# Arena draws the same three cards slightly narrower than Mayhem: the left borders sit at
+# x 444-465, 799-820 and 1154-1174 (measured on 10/12/2026 in a real 1080p capture and a 1080p
+# replay: silver, gold and prismatic frames). Mayhem's points (440, 808, 1176) fall just outside
+# two of them, so only the bright glow of prismatic cards passed. Same dark faces, same rule.
+ARENA_EDGES = (462, 817, 1171)
+
+
+def arena_card_state(px):
+    dark = sum(bool(np.all(px(x, y) < [45, 60, 65])) for x in (590, 960, 1328) for y in (400, 620))
+    top = sum(bool(np.all(px(x, 260) > [100, 85, 70])) for x in ARENA_EDGES)
+    lower = sum(bool(np.all(px(x, y) > [50, 50, 50])) for x in ARENA_EDGES for y in (500, 650))
+    return "present" if dark >= 5 and top == 3 and lower >= 4 else "absent"
 
 
 def three_card_state(a, px, full):

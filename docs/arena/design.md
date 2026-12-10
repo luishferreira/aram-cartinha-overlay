@@ -329,3 +329,10 @@ Tudo fica em `tools/arena/` (acquire, adapters, pipeline, runtime, runtime_reade
 - Tier 1 é o melhor, para campeões, nas duas fontes. Observado no pacote de 10/12: OP.GG tier 1 = ranks 1–38; Blitz, colocação média de 3,33 (T1) a 3,66 (T5), monotônica. Para cartas, a escala da Blitz segue a confirmar.
 - 1º lugar da OP.GG = `first_place / play` (mesma fonte e escopo; média ≈16,7%, perto dos 16,5% do `top_1_percent` da Blitz). É a única métrica derivada; `win` e `total_place` seguem sem derivação.
 - `pick_rate` da Blitz é outra escala (média ≈0,6%, fatia por jogador) que a escolha das outras duas (≈10%, provável presença por partida, a confirmar). Por isso a Blitz mostra o nome publicado `pick_rate`, e não "Escolha".
+
+## Detecção da tela de cartas na Arena (10/12/2026)
+
+Na primeira partida real, só uma oferta prismática foi lida. A tela de cartas da Arena tem a disposição da do Mayhem, mas as bordas esquerdas das cartas ficam em x 444–465, 799–820 e 1154–1174. Os pontos do Mayhem (440, 808, 1176) caem fora de duas delas, e só o brilho forte das prismáticas passava. Medido num quadro real 1080p e num replay 1080p, com cartas de prata, ouro e prismáticas.
+- `tools/live/visual_evidence.py` tem `arena_card_state`, com os pontos 462, 817 e 1171. É usado só quando o coletor já sabe que a partida é de Arena (`panel_layout(..., arena=True)`). Se ele não acha nada, a regra do Mayhem ainda é tentada. Com `arena=False` nada muda.
+- A primitiva fica em `tools/live` porque usa o mesmo quadro capturado. Ela não importa `tools.arena` nem lê dados de Arena.
+- A confirmar: carta com o mouse em cima (no Mayhem, a caixa de descrição cobre as bordas de baixo). No replay, a oferta de itens foi detectada com o cursor na tela, mas ainda falta um quadro com hover explícito.
