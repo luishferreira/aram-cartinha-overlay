@@ -1,0 +1,78 @@
+# Arena daily data: collect, build, check and publish the Arena data pack.
+# Separate from the Mayhem job (data-daily.yml): own code (tools/arena/daily.py), own release
+# (`arena-data-latest`, read by tools/arena/channel.py) and its own concurrency group, so a
+# failure here never blocks or touches the Mayhem data. Public sources only; no secrets besides
+# the repository token for the release. Nothing here commits code.
+name: Arena daily data
+
+on:
+  schedule:
+    - cron: '0 11 * * *'   # 11:00 UTC = 08:00 in Brasília (one hour after the Mayhem job)
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the pack when every check passes
+        type: boolean
+        default: true
+      first:
+        description: First publication only (nothing published to compare with)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # the arena-data-latest release of this repository
+  actions: write    # keepalive: scheduled workflows stop after 60 days without activity
+
+concurrency:
+  group: arena-daily-data
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-debug.txt
+      - name: Collect and build (no token)
+        run: python -m tools.arena.daily --build-only
+      - name: Check and publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
+          FIRST: ${{ github.event_name == 'workflow_dispatch' && inputs.first }}
+        run: |
+          flags=""
+          if [ "$PUBLISH" = "true" ]; then flags="$flags --publish"; fi
+          if [ "$FIRST" = "true" ]; then flags="$flags --first"; fi
+          python -m tools.arena.daily --resume $flags
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f data/local/arena-daily/latest.json ]; then
+            { echo '```json'; cat data/local/arena-daily/latest.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The job stopped before writing its summary." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep the schedule alive
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/arena-data-daily.yml/enable"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arena-daily-record
+          path: |
+            data/local/arena-daily/
+            data/arena/intake/*/manifest.json
+            data/arena/pipeline/runs/*/manifest.json
+            data/runtime-arena/runs/*/manifest.json
+          retention-days: 14
