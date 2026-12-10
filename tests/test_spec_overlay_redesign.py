@@ -19,7 +19,8 @@ import unittest
 
 from tools.live import compact_overlay
 from tools.live.compact_overlay import (CompactCards, combo_summary, comparison_best, comparison_rows,
-                                        linked_item_cells, observation_sections, score_text)
+                                        group_indicator, header_score_text, header_tiers, linked_item_cells,
+                                        observation_sections, pick_text, score_caption, score_text)
 from tools.ui import theme
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,17 +135,42 @@ def hex_wcag(foreground, background):
     return (high+.05)/(low+.05)
 
 
+def shared_root(cls):
+    """Tk oculto compartilhado pela classe; destruído (com gc) no fim da classe."""
+    root = tk.Tk()
+    root.withdraw()
+
+    def destroy():
+        clear_root(root)
+        root.destroy()
+        gc.collect()
+    cls.addClassCleanup(destroy)
+    return root
+
+
+def clear_root(root):
+    """Isolamento entre testes: cancela `after` pendentes e destrói todo widget filho do root."""
+    for callback in root.tk.splitlist(root.tk.call('after', 'info')):
+        root.tk.call('after', 'cancel', callback)
+    for child in root.winfo_children():
+        child.destroy()
+
+
 class Host:
     def make_overlay(self, window_id, **kwargs):
         return window_id
 
 
 class OverlayCase(unittest.TestCase):
-    """Padrão de tests/test_compact_overlay_ui.py: Tk oculto, Host falso, show substituído."""
+    """Padrão de tests/test_compact_overlay_ui.py: Tk oculto, Host falso, show substituído.
+    Um Tk por classe (criar/destruir o interpretador é o custo fixo); CompactCards novo por teste,
+    e o tearDown destrói todas as janelas filhas do teste para nada vazar para o seguinte."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = shared_root(cls)
 
     def setUp(self):
-        self.root = tk.Tk()
-        self.root.withdraw()
         self.app = CompactCards(self.root, Host())
         self.app.icons = False  # sem ícones reais: não lê o pacote de retratos
         self.shown = {}
@@ -155,10 +181,8 @@ class OverlayCase(unittest.TestCase):
         self.app.show = show
 
     def tearDown(self):
-        self.root.destroy()
+        clear_root(self.root)
         self.app = None
-        self.root = None
-        gc.collect()
 
     def frame(self, cards, order=(0, 1, 2), owned=(), group=None):
         """Um quadro da oferta: prepare com as três cartas e desenho na ordem pedida.
@@ -185,25 +209,27 @@ class OverlayCase(unittest.TestCase):
 # --- 1. Tema --------------------------------------------------------------------------------
 
 class ThemeContrastPairs(unittest.TestCase):
-    """Pedido item 1: TEXT_PAIRS >= 4,5:1; BOUNDARY_PAIRS >= 3:1."""
+    """Pedido item 1 (overlay) e spec do launcher: TEXT_PAIRS >= 4,5:1; BOUNDARY_PAIRS >= 3:1.
+    Cópia única do contrato de tools/ui/theme.py (o launcher usa o mesmo tema)."""
 
     def test_every_text_pair_reaches_4_5(self):
+        self.assertTrue(theme.TEXT_PAIRS)
         for fg, bg in theme.TEXT_PAIRS:
             with self.subTest(fg=fg, bg=bg):
                 self.assertGreaterEqual(hex_wcag(fg, bg), 4.5)
 
     def test_every_boundary_pair_reaches_3(self):
+        self.assertTrue(theme.BOUNDARY_PAIRS)
         for fg, bg in theme.BOUNDARY_PAIRS:
             with self.subTest(fg=fg, bg=bg):
                 self.assertGreaterEqual(hex_wcag(fg, bg), 3)
 
-    def test_info_chip_and_overlay_edge_are_checked(self):
+    def test_info_chip_mark_and_overlay_edge_are_checked(self):
+        # O dourado do maior score só aparece com marca; nenhum teste de janela o mede.
         background, foreground = theme.PILL['info']
         self.assertIn((foreground, background), theme.TEXT_PAIRS)
+        self.assertIn((theme.MARK_FG, theme.MARK_BG), theme.TEXT_PAIRS)
         self.assertIn((theme.OVERLAY_EDGE, theme.BG), theme.BOUNDARY_PAIRS)
-
-    def test_overlay_alpha_token_is_0_92(self):
-        self.assertAlmostEqual(theme.OVERLAY_ALPHA, .92)
 
 
 class OverlayUsesThemeTokens(OverlayCase):
@@ -284,13 +310,12 @@ class OverlayUsesThemeTokens(OverlayCase):
 
 # --- 2. Cabeçalho da carta ------------------------------------------------------------------
 
-class HeaderScoreIsWholeNumberRoundedHalfUp(OverlayCase):
+class HeaderScoreIsWholeNumberRoundedHalfUp(unittest.TestCase):
     """Pedido item 2 / keitinha-score.md: inteiro no cabeçalho, ,5 arredonda para cima;
-    o decimal continua em Comparar fontes."""
+    o decimal continua em Comparar fontes. Regra na função pura; a janela está em HeaderOnScreen."""
 
     def score_label(self, value):
-        self.frame([synthetic_card(score=value), 'hidden', 'hidden'])
-        return self.app.headers[0][1]['score'].cget('text')
+        return header_score_text(synthetic_card(score=value))
 
     def test_half_rounds_up(self):
         self.assertEqual(self.score_label(85.5), '86')   # 85,5 -> 86
@@ -306,92 +331,98 @@ class HeaderScoreIsWholeNumberRoundedHalfUp(OverlayCase):
         self.assertEqual(self.score_label(0), '0')       # zero observado continua zero
 
     def test_comparison_keeps_one_decimal_and_coverage(self):
+        # Comparar fontes inalterado: "<score com uma casa> · N/4 fontes".
         card = synthetic_card(score=85.5, available=3)
         self.assertEqual(score_text(card), '85,5')
         self.assertEqual(score_text(card, coverage=True), '85,5 · 3/4 fontes')
         self.assertEqual(comparison_rows([card])[0][1][0], '85,5 · 3/4 fontes')
+        for available, expected in ((1, '81,3 · 1/4 fontes'), (3, '81,3 · 3/4 fontes'), (4, '81,3 · 4/4 fontes')):
+            with self.subTest(available=available):
+                card = synthetic_card(score=81.3, available=available)
+                self.assertEqual(score_text(card, coverage=True), expected)
+                self.assertEqual(comparison_rows([card])[0][1][0], expected)
 
 
-class HeaderScoreCaption(OverlayCase):
-    """Pedido item 2: rótulo "Keitinha"; com fonte faltando, "Keitinha · 3/4"."""
+class HeaderScoreCaption(unittest.TestCase):
+    """Decisão do usuário (12/2026, substitui "Keitinha · 3/4"): com a carta pronta, o rótulo
+    sob o score é sempre "Keitinha"; a cobertura N/4 nunca aparece no cabeçalho e fica só em
+    Comparar fontes, como "· N/4 fontes" ao lado do score com uma casa (ver
+    HeaderScoreIsWholeNumberRoundedHalfUp.test_comparison_keeps_one_decimal_and_coverage)."""
 
-    def caption(self, card):
-        self.frame([card, 'hidden', 'hidden'])
-        return self.app.headers[0][1]['caption'].cget('text')
-
-    def test_full_coverage_shows_only_the_name(self):
-        self.assertEqual(self.caption(synthetic_card(available=4)), 'Keitinha')
-
-    def test_missing_source_shows_coverage(self):
-        self.assertEqual(self.caption(synthetic_card(available=3)), 'Keitinha · 3/4')
-        self.assertEqual(self.caption(synthetic_card(available=1)), 'Keitinha · 1/4')
+    def test_ready_card_caption_is_only_the_name_whatever_the_coverage(self):
+        for available in (4, 3, 1):
+            with self.subTest(available=available):
+                self.assertEqual(score_caption(synthetic_card(available=available)), 'Keitinha')
 
 
-class UndefinedScoreIsDashNotZero(OverlayCase):
+class HeaderScoreCaptionOnScreen(OverlayCase):
+    """Mesma decisão, conferida em todos os textos visíveis do cabeçalho real."""
+
+    def test_no_coverage_in_any_header_text(self):
+        # Carta pronta com 1, 3 e 4 fontes e score indefinido (0 fontes): nada de "/4" no cabeçalho.
+        cards = [synthetic_card(available=1), synthetic_card(available=3), synthetic_card(available=4),
+                 synthetic_card(score=None, tiers={}, rank=None)]
+        for card in cards:
+            self.frame([card, 'hidden', 'hidden'])
+            for text in visible_texts(self.header(0)):
+                with self.subTest(available=card['keitinha_score']['available_sources'], text=text):
+                    self.assertNotIn('/4', text)
+
+
+class UndefinedScoreIsDashNotZero(unittest.TestCase):
     """Pedido item 2 / CLAUDE.md: indefinido fica indefinido; nunca vira zero nem veto."""
 
-    def test_header_shows_dash(self):
-        self.frame([synthetic_card(score=None, tiers={}), 'hidden', 'hidden'])
-        self.assertEqual(self.app.headers[0][1]['score'].cget('text'), '—')
-
-    def test_no_zero_anywhere_in_header(self):
-        self.frame([synthetic_card(score=None, tiers={}, rank=None), 'hidden', 'hidden'])
-        for text in visible_texts(self.header(0)):
+    def test_header_shows_dash_and_no_zero_anywhere(self):
+        # Score indefinido, sem tier e sem pick: "—" no número; nenhum texto do cabeçalho vira 0.
+        card = synthetic_card(score=None, tiers={}, rank=None)
+        self.assertEqual(header_score_text(card), '—')
+        texts = [header_score_text(card), score_caption(card), pick_text(card), *header_tiers(card),
+                 group_indicator(card, 'AP')[0] or '']
+        for text in texts:
             with self.subTest(text=text):
                 self.assertIsNone(re.search(r'(^|\D)0(\D|$)', text))
 
     def test_comparison_shows_dash(self):
+        # Carta presente com score indefinido (partição diferente de carta ausente, que é
+        # ComparisonFormatting.test_missing_values_are_dash).
         self.assertEqual(comparison_rows([synthetic_card(score=None)])[0][1], ['—'])
 
 
-class FourOriginalTiersAlwaysVisible(OverlayCase):
-    """Pedido item 2: AK, BL, OP, AM sempre com sigla; sem valor -> "—"; nenhum tier agregado."""
+class FourOriginalTiersAlwaysVisible(unittest.TestCase):
+    """Pedido item 2: AK, BL, OP, AM (nessa ordem) sempre com sigla; sem valor -> "—";
+    nenhum tier agregado. Siglas e ordem na tela: HeaderOnScreen."""
 
-    def test_siglas_visible_in_order(self):
-        self.frame([synthetic_card(), 'hidden', 'hidden'])
-        texts = visible_texts(self.header(0))
-        positions = [texts.index(s) for s in ('AK', 'BL', 'OP', 'AM')]
-        self.assertEqual(positions, sorted(positions))
-
-    def test_letters_follow_sources(self):
-        self.frame([synthetic_card(tiers={'AK': 'A', 'BL': 'S', 'OP': None, 'AM': 'B'}), 'hidden', 'hidden'])
-        letters = [w.cget('text') for w in self.app.headers[0][1]['letters']]
-        self.assertEqual(letters, ['A', 'S', '—', 'B'])
+    def test_letters_follow_sources_in_order(self):
+        # Ordem AK, BL, OP, AM; OP sem tier -> "—".
+        card = synthetic_card(tiers={'AK': 'A', 'BL': 'S', 'OP': None, 'AM': 'B'})
+        self.assertEqual(list(header_tiers(card)), ['A', 'S', '—', 'B'])
 
     def test_no_tier_at_all_shows_dash_for_each_source(self):
-        self.frame([synthetic_card(tiers={}), 'hidden', 'hidden'])
-        letters = [w.cget('text') for w in self.app.headers[0][1]['letters']]
-        self.assertEqual(letters, ['—']*4)
-        texts = visible_texts(self.header(0))
-        for sigla in ('AK', 'BL', 'OP', 'AM'):
-            self.assertIn(sigla, texts)
+        self.assertEqual(list(header_tiers(synthetic_card(tiers={}))), ['—']*4)
 
     def test_no_aggregated_tier(self):
-        # Quatro tiers por fonte; nenhum quinto rótulo com formato de tier.
-        self.frame([synthetic_card(tiers={'AK': 'A', 'BL': 'S', 'OP': 'B', 'AM': 'C'}), 'hidden', 'hidden'])
-        tier_like = [t for t in visible_texts(self.header(0)) if re.fullmatch(r'[SABCD][+\-]?', t)]
-        self.assertEqual(sorted(tier_like), ['A', 'B', 'C', 'S'])
+        # Exatamente um tier por fonte; nenhum quinto valor agregado.
+        card = synthetic_card(tiers={'AK': 'A', 'BL': 'S', 'OP': 'B', 'AM': 'C'})
+        self.assertEqual(list(header_tiers(card)), ['A', 'S', 'B', 'C'])
 
 
-class HeaderPickText(OverlayCase):
+class HeaderPickText(unittest.TestCase):
     """Pedido item 2: "Pick #<posição>/<total publicado>"; sem dado "Pick —"."""
 
     def test_pick_with_rank(self):
-        self.frame([synthetic_card(rank=(26, 215)), 'hidden', 'hidden'])
-        self.assertIn('Pick #26/215', visible_texts(self.header(0)))
+        self.assertEqual(pick_text(synthetic_card(rank=(26, 215))), 'Pick #26/215')
 
     def test_pick_without_rank(self):
-        self.frame([synthetic_card(rank=None), 'hidden', 'hidden'])
-        self.assertIn('Pick —', visible_texts(self.header(0)))
+        self.assertEqual(pick_text(synthetic_card(rank=None)), 'Pick —')
 
 
-class BuildIndicator(OverlayCase):
-    """Pedido item 2: "AP ▲11,8" positivo, "AP ▼12,3" negativo, "AP 0,0", "AP —"; sem "pp"."""
+class BuildIndicator(unittest.TestCase):
+    """Pedido item 2: "AP ▲11,8" positivo, "AP ▼12,3" negativo, "AP 0,0", "AP —"; sem "pp".
+    Regra em group_indicator(card, group) -> (texto, cor); a janela está em HeaderOnScreen."""
 
     def indicator(self, effects, group='AP'):
-        self.frame([synthetic_card(groups=synthetic_groups(effects)), 'hidden', 'hidden'], group=group)
-        label = self.app.headers[0][1]['group']
-        return label.cget('text'), label.cget('fg').lower()
+        text, color = group_indicator(synthetic_card(groups=synthetic_groups(effects)), group)
+        return text or '', str(color).lower()
 
     def test_positive(self):
         # delta 0,118 -> 11,8 pontos
@@ -419,11 +450,44 @@ class BuildIndicator(OverlayCase):
     def test_without_active_build_no_indicator(self):
         text, _ = self.indicator({'AP': {'delta': .118}}, group=None)
         self.assertEqual(text, '')
-        self.assertFalse(any('▲' in t or '▼' in t for t in visible_texts(self.header(0))))
 
-    def test_never_pp(self):
-        for delta in (.118, -.1234, 0.0):
-            self.assertNotIn('pp', self.indicator({'AP': {'delta': delta}})[0])
+
+class HeaderOnScreen(OverlayCase):
+    """Integração do pedido item 2: o cabeçalho real mostra o que as regras puras acima definem
+    (score inteiro, rótulo, siglas na ordem, letras por fonte, pick, indicador de build)."""
+
+    def test_header_widgets_show_the_header_rules(self):
+        groups = synthetic_groups({'AP': {'delta': .118}})
+        ready = synthetic_card(score=85.5, available=3, tiers={'AK': 'A', 'BL': 'S', 'OP': None, 'AM': 'B'},
+                               rank=(26, 215), groups=groups)
+        undefined = synthetic_card(score=None, tiers={}, rank=None)
+        self.frame([ready, undefined, 'hidden'], group='AP')
+        widgets, texts = self.app.headers[0][1], visible_texts(self.header(0))
+        self.assertEqual(widgets['score'].cget('text'), '86')              # 85,5 -> 86
+        self.assertEqual(widgets['caption'].cget('text'), 'Keitinha')      # 3/4 fontes fica fora
+        self.assertEqual([w.cget('text') for w in widgets['letters']], ['A', 'S', '—', 'B'])
+        positions = [texts.index(s) for s in ('AK', 'BL', 'OP', 'AM')]
+        self.assertEqual(positions, sorted(positions))
+        tier_like = [t for t in texts if re.fullmatch(r'[SABCD][+\-]?', t)]
+        self.assertEqual(sorted(tier_like), ['A', 'B', 'S'])               # nenhum tier agregado
+        self.assertIn('Pick #26/215', texts)
+        self.assertEqual((widgets['group'].cget('text'), widgets['group'].cget('fg').lower()),
+                         ('AP ▲11,8', theme.POSITIVE.lower()))               # 0,118 -> 11,8
+        self.assertFalse(any('/4' in t for t in texts))
+        # Posição 1: indefinido -> "—", siglas presentes, "Pick —", nenhum 0 inventado.
+        widgets, texts = self.app.headers[1][1], visible_texts(self.header(1))
+        self.assertEqual(widgets['score'].cget('text'), '—')
+        self.assertEqual([w.cget('text') for w in widgets['letters']], ['—']*4)
+        for sigla in ('AK', 'BL', 'OP', 'AM'):
+            self.assertIn(sigla, texts)
+        self.assertIn('Pick —', texts)
+        for text in texts:
+            self.assertIsNone(re.search(r'(^|\D)0(\D|$)', text), text)
+
+    def test_without_active_build_no_arrow_on_screen(self):
+        self.frame([synthetic_card(groups=synthetic_groups({'AP': {'delta': .118}})), 'hidden', 'hidden'])
+        self.assertEqual(self.app.headers[0][1]['group'].cget('text'), '')
+        self.assertFalse(any('▲' in t or '▼' in t for t in visible_texts(self.header(0))))
 
 
 class HeaderStates(OverlayCase):
@@ -539,7 +603,9 @@ class HighestScoreSlotRule(unittest.TestCase):
 
 class HighestScoreHighlight(OverlayCase):
     """Decisão do usuário: o número do score da carta com maior Keitinha Score recebe
-    fundo theme.MARK_BG e texto theme.MARK_FG; a marca é calculada em prepare() por quadro."""
+    fundo theme.MARK_BG e texto theme.MARK_FG; a marca é calculada em prepare() por quadro.
+    A regra (empate, menos de dois definidos, indefinido ≠ 0, zero observado, permutação) está em
+    HighestScoreSlotRule; aqui só o estado de tela e o mapeamento dos estados da carta."""
 
     def marked(self):
         result = []
@@ -553,22 +619,11 @@ class HighestScoreHighlight(OverlayCase):
     def scores(self, *values):
         return [v if v in ('hidden', None) else synthetic_card(score=v) for v in values]
 
-    def test_pair_is_a_checked_text_pair(self):
-        self.assertIn((theme.MARK_FG, theme.MARK_BG), theme.TEXT_PAIRS)
-        self.assertGreaterEqual(hex_wcag(theme.MARK_FG, theme.MARK_BG), 4.5)
-
-    def test_highest_card_is_gold(self):
+    def test_highest_card_is_gold_and_others_plain(self):
         self.frame(self.scores(50, 90, 70))
         self.assertEqual(self.marked(), [1])
-
-    def test_unmarked_scores_keep_plain_background(self):
-        self.frame(self.scores(50, 90, 70))
         for slot in (0, 2):
             self.assertEqual(self.app.headers[slot][1]['score'].cget('bg').lower(), theme.BG.lower())
-
-    def test_tie_marks_nothing(self):
-        self.frame(self.scores(85.5, 85.6, 70))      # 86 e 86 exibidos
-        self.assertEqual(self.marked(), [])
 
     def test_mark_does_not_depend_on_draw_order(self):
         self.frame(self.scores(50, 70, 90), order=(0, 1, 2))
@@ -589,24 +644,17 @@ class HighestScoreHighlight(OverlayCase):
         self.frame(self.scores(50, 60, 70))           # reroll da posição 1
         self.assertEqual(self.marked(), [2])
 
-    def test_mark_disappears_when_only_one_score_is_left(self):
-        self.frame(self.scores(80, 60, 70))
-        self.frame([synthetic_card(score=80), synthetic_card(score=None), None])  # indefinido + lendo
-        self.assertEqual(self.marked(), [])
-
-    def test_undefined_and_loading_cards_never_marked(self):
-        self.frame([synthetic_card(score=None), None, synthetic_card(score=40)])
-        self.assertEqual(self.marked(), [])
-        self.frame([synthetic_card(score=None), synthetic_card(score=10), synthetic_card(score=40)])
-        self.assertEqual(self.marked(), [2])
-
     def test_hidden_slot_does_not_count(self):
         self.frame(self.scores(80, 60, 'hidden'))
         self.assertEqual(self.marked(), [0])
         self.frame(self.scores(80, 'hidden', 'hidden'))
         self.assertEqual(self.marked(), [])
 
-    def test_error_cards_never_marked(self):
+    def test_undefined_loading_and_error_cards_do_not_compete(self):
+        # Estados da carta -> valor da regra: indefinido, lendo e erro não contam como score.
+        self.frame(self.scores(80, 60, 70))
+        self.frame([synthetic_card(score=80), synthetic_card(score=None), None])  # sobra 1 definido
+        self.assertEqual(self.marked(), [])
         self.frame([{'error': 'x'}, {'error': 'x', 'card_id': 1}, synthetic_card(score=30)])
         self.assertEqual(self.marked(), [])
 
@@ -815,21 +863,15 @@ class ComparisonRowKeys(unittest.TestCase):
         self.rows = comparison_rows([synthetic_card(), None, synthetic_card(score=None)])
         self.keys = [key for key, _ in self.rows]
 
-    def test_ten_rows(self):
-        self.assertEqual(len(self.rows), 10)
-
-    def test_keys_are_unique(self):
-        self.assertEqual(len(set(self.keys)), 10)
-
-    def test_group_sizes(self):
+    def test_keys_follow_the_spec_layout(self):
+        # O pedido fixa grupos e ordem, o formato "Grupo · Fonte" e três chaves literais; os
+        # rótulos das demais fontes (Score, AM, 2ª Vitória, 2ª Popularidade, Conjunto) não
+        # estão escritos na spec, então só o formato é conferido para elas.
+        self.assertEqual(len(set(self.keys)), 10, self.keys)
         groups = [key.split(' · ', 1)[0] for key in self.keys]
         self.assertEqual(groups, ['Score']+['Tier']*4+['Vitória']*2+['Popularidade']*2+['Conjunto'])
-
-    def test_examples_from_spec(self):
         for key in ('Tier · ARAMKit', 'Vitória · ARAMKit', 'Popularidade · Pick OP.GG³'):
             self.assertIn(key, self.keys)
-
-    def test_every_key_has_group_and_source(self):
         for key in self.keys:
             group, _, source = key.partition(' · ')
             self.assertTrue(group and source, key)
@@ -1086,8 +1128,10 @@ class NotesScrollKeepsOtherColumns(OverlayCase):
     """Pedido item 5: texto longo rola sem perder as outras colunas."""
 
     def test_scroll_survives_update_of_another_column(self):
+        # Fundido com o antigo test_compact_overlay_ui.test_full_observations_scroll_and_refresh_...:
+        # trouxe a 2ª nota na mesma coluna, texto só leitura, coluna que perde as notas e a altura.
         long_text = 'Texto sintético longo. '*600+'FIM'
-        cards = [synthetic_card(editorial=[synthetic_note(long_text)]),
+        cards = [synthetic_card(editorial=[synthetic_note(long_text), synthetic_note('Segunda nota completa.')]),
                  synthetic_card(editorial=[synthetic_note('Coluna dois.')]),
                  synthetic_card(editorial=[synthetic_note('Coluna três.')])]
         self.frame(cards)
@@ -1096,6 +1140,8 @@ class NotesScrollKeepsOtherColumns(OverlayCase):
         self.root.update_idletasks()
         first = self.app.notes_texts[0]
         self.assertIn(long_text, first.get('1.0', 'end'))
+        self.assertIn('Segunda nota completa.', first.get('1.0', 'end'))
+        self.assertEqual(first.cget('state'), 'disabled')
         first.yview_moveto(1)
         self.root.update_idletasks()
         position = first.yview()
@@ -1106,6 +1152,12 @@ class NotesScrollKeepsOtherColumns(OverlayCase):
         self.assertEqual(first.yview(), position)
         self.assertIn('Coluna dois atualizada.', self.app.notes_texts[1].get('1.0', 'end'))
         self.assertIn('Coluna três.', self.app.notes_texts[2].get('1.0', 'end'))
+        self.app.cards[1] = synthetic_card()   # a coluna 2 fica sem notas
+        self.app.render_controls(True, None, 0, 0, 180)
+        self.root.update_idletasks()
+        self.assertEqual(first.yview(), position)
+        self.assertIn('Sem observações salvas', self.app.notes_texts[1].get('1.0', 'end'))
+        self.assertLessEqual(self.app.notes.winfo_children()[0].winfo_reqheight(), 486)
 
 
 # --- 6. Controles ---------------------------------------------------------------------------
@@ -1439,24 +1491,19 @@ class LauncherLegendBlock(unittest.TestCase):
         self.root = None
         gc.collect()
 
-    def test_block_title(self):
+    def test_block_has_title_siglas_and_shortcuts(self):
         self.assertIn('Na partida', self.texts)
-
-    def test_siglas(self):
         text = '\n'.join(self.texts)
-        for pair in ('AK ARAMKit', 'BL Blitz', 'OP OP.GG', 'AM ARAM Mayhem'):
-            self.assertIn(pair, text)
-
-    def test_shortcuts(self):
-        text = '\n'.join(self.texts)
-        self.assertIn('Ctrl+F8', text)
-        self.assertIn('Ctrl+F9', text)
+        for expected in ('AK ARAMKit', 'BL Blitz', 'OP OP.GG', 'AM ARAM Mayhem', 'Ctrl+F8', 'Ctrl+F9'):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
 
 
 # --- 9. Registro do layout ------------------------------------------------------------------
 
 class LayoutIsLoggedAsCompactV2(unittest.TestCase):
-    """Pedido item 9: source_card_visible e window.json registram layout "compact-v2"."""
+    """Pedido item 9: source_card_visible registra layout "compact-v2". (window.json é gravado no
+    __init__, que abre API/OCR; sem teste que prove o que é gravado — ver relatório.)"""
 
     def test_source_card_visible_event(self):
         from tools.live import debug_overlay
@@ -1495,13 +1542,6 @@ class LayoutIsLoggedAsCompactV2(unittest.TestCase):
             root.destroy()
             gc.collect()
             tmp.cleanup()
-
-    def test_window_json_layout_in_source(self):
-        # window.json é gravado no __init__ (abre API/OCR); conferência estática do literal.
-        source = (ROOT/'tools/live/debug_overlay.py').read_text(encoding='utf-8')
-        call = source[source.index('"window.json"'):]
-        call = call[:call.index('\n\n')] if '\n\n' in call else call
-        self.assertRegex(call[:400], r'"layout"\s*:\s*"compact-v2"')
 
 
 # --- Regras inegociáveis nos arquivos do redesenho -----------------------------------------

@@ -44,7 +44,7 @@ O código fica em `tools/recommendation/keitinha_score.py`. O worker das fontes 
 
 Cada `source-card-<campeão>-<carta>.json` registra `keitinha_score`: versão do modelo, nota sem arredondamento visual, fontes presentes, pontos, pesos e normalização da popularidade. A fórmula é versionada no código; não há configuração remota ou atualização automática de estatísticas. Mudar o modelo exige atualizar o app, mas não regenerar a base. Um novo snapshot muda as entradas utilizadas quando carregado pelo app.
 
-O compacto preserva os quatro tiers originais e o Pick OP. O score aparece em destaque no cabeçalho, como número inteiro (arredondado a partir de ,5), com a cobertura abaixo só quando é menor que 4/4; o valor com uma casa fica na comparação. O score mais alto da oferta, comparado pelo valor exibido, recebe fundo dourado (`highest_score_slot`); empate, menos de dois scores definidos ou score indefinido não marcam nenhuma carta. A comparação inclui a nota e a cobertura. Combos e notas contextuais continuam independentes, sem bônus inventados.
+O compacto preserva os quatro tiers originais e o Pick OP. O score aparece em destaque no cabeçalho, como número inteiro (arredondado a partir de ,5), sem a cobertura, por decisão do usuário; o valor com uma casa e a cobertura ficam na comparação. O score mais alto da oferta, comparado pelo valor exibido, recebe fundo dourado (`highest_score_slot`); empate, menos de dois scores definidos ou score indefinido não marcam nenhuma carta. A comparação inclui a nota e a cobertura. Combos e notas contextuais continuam independentes, sem bônus inventados.
 
 ## Validação
 

@@ -91,7 +91,7 @@ def header_score(card):
 
 
 def score_caption(card):
-    """Label under the header score; the coverage appears only when a source is missing."""
+    """Label under the header score. Coverage stays in Comparar fontes, not in the header."""
     state = header_state(card)
     if state == "loading":
         return LOADING_TEXT
@@ -99,10 +99,6 @@ def score_caption(card):
         return "sem dados"
     if state == "unread":
         return "carta sem leitura"
-    score = card.get("keitinha_score") or {}
-    available = score.get("available_sources")
-    if score.get("value") is not None and available is not None and available < 4:
-        return f"Keitinha · {available}/4"
     return "Keitinha"
 
 
