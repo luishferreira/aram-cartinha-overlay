@@ -3,8 +3,10 @@
 Regras:
 - docs/architecture-decisions.md, "Arena no mesmo app", Ampliação de 10/12/2026 (janela do
   launcher importa só tools.arena.launcher, dentro da proteção da aba; falha não derruba).
-- docs/arena/design.md, "Aba Arena no launcher (10/12/2026)": uma fonte por vez, ordens,
-  tier 1 melhor, 1º lugar OP.GG = first_place/play (única derivação), win/total_place sem
+- docs/arena/design.md, "Aba Arena no launcher (10/12/2026)": uma fonte por vez, OP.GG
+  primeira na aba (seletor e detalhe; o painel do TAB mantém a ordem dele), ordens e ordenação
+  por coluna (melhor em cima, clique repetido inverte, sem valor sempre no fim, empate pelo
+  ranking da fonte), tier 1 melhor, 1º lugar OP.GG = first_place/play (única derivação), win/total_place sem
   derivação, pick_rate da Blitz com o nome publicado.
 - design.md "Fontes": cada métrica com nome e unidade originais; nada somado/promediado.
 - Unidades (design.md): ratio_0_1 -> valores percentuais vêm como fração 0..1.
@@ -57,8 +59,13 @@ class UnknownSourceTests(unittest.TestCase):
 
 
 class ConstantsTests(unittest.TestCase):
-    def test_sources_are_the_three_in_order(self):
-        self.assertEqual(('arenasweats', 'blitz', 'opgg'), tuple(launcher.SOURCES))
+    def test_sources_opgg_first_in_tab(self):
+        # pedido do usuário 10/12/2026: OP.GG primeiro na aba
+        self.assertEqual(('opgg', 'arenasweats', 'blitz'), tuple(launcher.SOURCES))
+
+    def test_tab_panel_keeps_its_own_source_order(self):
+        from tools.arena import panel
+        self.assertEqual(('arenasweats', 'blitz', 'opgg'), tuple(panel.SOURCES))
 
     def test_orders(self):
         self.assertEqual(('Ranking da fonte', 'Colocação média', 'Nome'), tuple(launcher.ORDERS))
@@ -181,6 +188,16 @@ class EveryChampionInEverySourceTests(unittest.TestCase):
                     rows = launcher.champion_rows(champions, source, order)
                     self.assertEqual(sorted(champions), sorted(ids(rows)))
 
+    def test_all_champions_listed_for_every_column_and_direction(self):
+        champions = synthetic_population()
+        for source in launcher.SOURCES:
+            for column in COLUMN_ORDERS:
+                for descending in (None, True, False):
+                    with self.subTest(source=source, column=column, descending=descending):
+                        rows = launcher.champion_rows(champions, source, column,
+                                                      descending=descending)
+                        self.assertEqual(sorted(champions), sorted(ids(rows)))
+
     def test_champion_without_data_goes_last_in_source_ranking(self):
         champions = synthetic_population()
         for source in launcher.SOURCES:
@@ -281,9 +298,9 @@ class SearchTests(unittest.TestCase):
 
 
 class DetailLinesTests(unittest.TestCase):
-    LABELS = ['ArenaSweats', 'Blitz', 'OP.GG']
+    LABELS = ['OP.GG', 'ArenaSweats', 'Blitz']
 
-    def test_three_sources_in_fixed_order(self):
+    def test_three_sources_opgg_first(self):
         detail = launcher.detail_lines(synthetic_full_champion())
         self.assertEqual(self.LABELS, [label for label, _ in detail])
 
@@ -322,6 +339,251 @@ class DetailLinesTests(unittest.TestCase):
         lines = dict(launcher.detail_lines(metrics))['OP.GG']
         self.assertFalse(any('total_place' in label for label, _ in lines), lines)
         self.assertFalse(any('9.876' in text or '9876' in text for _, text in lines), lines)
+
+
+COLUMN_ORDERS = ('name', 'tier', 'place', 'top', 'first', 'pick', 'games')
+
+
+def synthetic_blitz_population():
+    # ranking Blitz (tier, depois colocação): 3 (T1 3,40), 2 (T1 3,60), 1 (T2), 5 (T3); 4 sem Blitz
+    return {
+        1: ('Delta', 'Delta', {'blitz': m(tier=2, avg_placement=3.00, top_4_percent=0.60,
+                                          top_1_percent=0.20, pick_rate=0.010, num_games=100)}),
+        2: ('Árvore', 'Arvore', {'blitz': m(tier=1, avg_placement=3.60, top_4_percent=0.55,
+                                            top_1_percent=0.15, pick_rate=0.010, num_games=300)}),
+        3: ('beta', 'beta', {'blitz': m(tier=1, avg_placement=3.40, top_4_percent=0.60,
+                                        top_1_percent=0.18, pick_rate=0.020, num_games=100)}),
+        4: ('Cesta', 'Cesta', {'opgg': m(tier=1, rank=1)}),
+        5: ('Épsilon', 'Epsilon', {'blitz': m(tier=3, avg_placement=3.80, top_1_percent=0.10,
+                                              num_games=200)}),
+    }
+
+
+def synthetic_opgg_population():
+    # ranking OP.GG (tier, depois rank): 2 (T1 r2), 1 (T1 r5), 5 (T2), 3 (T3); 4 sem OP.GG
+    return {
+        1: ('Um', 'One', {'opgg': m(tier=1, rank=5, first_place=20, play=100, pick_rate=0.05)}),
+        2: ('Dois', 'Two', {'opgg': m(tier=1, rank=2, first_place=30, play=200, pick_rate=0.05)}),
+        3: ('Tres', 'Three', {'opgg': m(tier=3, rank=1, first_place=10, play=50, pick_rate=0.09)}),
+        4: ('Quatro', 'Four', {'blitz': m(tier=1, avg_placement=3.0, num_games=999999)}),
+        5: ('Cinco', 'Five', {'opgg': m(tier=2, rank=10, play=300)}),
+    }
+
+
+def synthetic_arenasweats_population():
+    # ranking ArenaSweats (Top 3 maior primeiro): 2 (0,70), 3 (0,60), 1 (0,50); 4 sem ArenaSweats
+    return {
+        1: ('Um', 'One', {'arenasweats': m(top_3_percent=0.50, avg_place=3.0, win_percent_1st=0.20,
+                                           pick_percent=0.10, games=1000)}),
+        2: ('Dois', 'Two', {'arenasweats': m(top_3_percent=0.70, avg_place=2.5,
+                                             win_percent_1st=0.20, pick_percent=0.12, games=500)}),
+        3: ('Tres', 'Three', {'arenasweats': m(top_3_percent=0.60, avg_place=3.0,
+                                               win_percent_1st=0.25, games=500)}),
+        4: ('Quatro', 'Four', {'blitz': m(tier=1, avg_placement=1.0, num_games=5)}),
+    }
+
+
+def sorted_ids(champions, source, order, descending=None):
+    return ids(launcher.champion_rows(champions, source, order, descending=descending))
+
+
+class ColumnSortBlitzTests(unittest.TestCase):
+    """Padrão = melhor em cima; descending força; empate pelo ranking da fonte; sem valor no fim."""
+
+    def check(self, order, descending, expected):
+        self.assertEqual(expected, sorted_ids(synthetic_blitz_population(), 'blitz', order,
+                                              descending))
+
+    def test_tier_default_lower_first_tie_by_ranking(self):
+        # T1 {3,2} -> ranking 3 (3,40) antes de 2 (3,60); T2 1; T3 5; 4 sem fonte
+        self.check('tier', None, [3, 2, 1, 5, 4])
+
+    def test_tier_inverted_keeps_tie_by_ranking_and_missing_last(self):
+        # T3 5, T2 1, T1 {3,2} empate segue ranking (3, 2); 4 no fim
+        self.check('tier', True, [5, 1, 3, 2, 4])
+
+    def test_tier_descending_false_equals_default(self):
+        self.check('tier', False, [3, 2, 1, 5, 4])
+
+    def test_place_default_lower_first(self):
+        # 3,00 (1) 3,40 (3) 3,60 (2) 3,80 (5); 4
+        self.check('place', None, [1, 3, 2, 5, 4])
+
+    def test_place_inverted(self):
+        self.check('place', True, [5, 2, 3, 1, 4])
+
+    def test_top_default_higher_first_missing_last(self):
+        # 0,60 {1,3} -> ranking 3 antes de 1; 0,55 (2); 5 sem top_4_percent e 4 sem fonte no fim
+        rows = sorted_ids(synthetic_blitz_population(), 'blitz', 'top')
+        self.assertEqual([3, 1, 2], rows[:3])
+        self.assertEqual({4, 5}, set(rows[3:]))
+
+    def test_top_ascending_missing_still_last(self):
+        # 0,55 (2); 0,60 {3,1} empate segue ranking; 4 e 5 no fim
+        rows = sorted_ids(synthetic_blitz_population(), 'blitz', 'top', False)
+        self.assertEqual([2, 3, 1], rows[:3])
+        self.assertEqual({4, 5}, set(rows[3:]))
+
+    def test_first_default_higher_first(self):
+        # top_1_percent: 0,20 (1) 0,18 (3) 0,15 (2) 0,10 (5); 4
+        self.check('first', None, [1, 3, 2, 5, 4])
+
+    def test_first_ascending(self):
+        self.check('first', False, [5, 2, 3, 1, 4])
+
+    def test_pick_rate_default_higher_first(self):
+        # pick_rate: 0,020 (3); 0,010 {2,1} ranking 2 antes de 1; 5 sem pick_rate e 4 no fim
+        rows = sorted_ids(synthetic_blitz_population(), 'blitz', 'pick')
+        self.assertEqual([3, 2, 1], rows[:3])
+        self.assertEqual({4, 5}, set(rows[3:]))
+
+    def test_pick_rate_ascending_tie_by_ranking(self):
+        rows = sorted_ids(synthetic_blitz_population(), 'blitz', 'pick', False)
+        self.assertEqual([2, 1, 3], rows[:3])
+        self.assertEqual({4, 5}, set(rows[3:]))
+
+    def test_games_default_higher_first(self):
+        # num_games: 300 (2) 200 (5) 100 {3,1} ranking 3 antes de 1; 4
+        self.check('games', None, [2, 5, 3, 1, 4])
+
+    def test_games_ascending(self):
+        # 100 {3,1} empate segue ranking; 200 (5); 300 (2); 4 no fim
+        self.check('games', False, [3, 1, 5, 2, 4])
+
+
+class ColumnSortOpggTests(unittest.TestCase):
+    def check(self, order, descending, expected):
+        self.assertEqual(expected, sorted_ids(synthetic_opgg_population(), 'opgg', order,
+                                              descending))
+
+    def test_tier_default_tie_by_rank(self):
+        # T1 {2 (r2), 1 (r5)}; T2 5; T3 3; 4 sem OP.GG (mesmo com Blitz)
+        self.check('tier', None, [2, 1, 5, 3, 4])
+
+    def test_tier_inverted(self):
+        self.check('tier', True, [3, 5, 2, 1, 4])
+
+    def test_first_is_first_place_over_play(self):
+        # 1: 20/100=0,20; 3: 10/50=0,20; 2: 30/200=0,15; 5 sem first_place; 4 sem fonte
+        # empate 0,20 {1,3}: ranking 1 (T1) antes de 3 (T3)
+        rows = sorted_ids(synthetic_opgg_population(), 'opgg', 'first')
+        self.assertEqual([1, 3, 2], rows[:3])
+        self.assertEqual({4, 5}, set(rows[3:]))
+
+    def test_first_ascending(self):
+        rows = sorted_ids(synthetic_opgg_population(), 'opgg', 'first', False)
+        self.assertEqual([2, 1, 3], rows[:3])
+        self.assertEqual({4, 5}, set(rows[3:]))
+
+    def test_games_is_play_higher_first(self):
+        # play: 300 (5) 200 (2) 100 (1) 50 (3); 4 (num_games da Blitz não conta)
+        self.check('games', None, [5, 2, 1, 3, 4])
+
+    def test_games_ascending(self):
+        self.check('games', False, [3, 1, 2, 5, 4])
+
+    def test_pick_default_tie_by_ranking(self):
+        # 0,09 (3); 0,05 {2,1} ranking 2 antes de 1; 5 e 4 no fim
+        rows = sorted_ids(synthetic_opgg_population(), 'opgg', 'pick')
+        self.assertEqual([3, 2, 1], rows[:3])
+        self.assertEqual({4, 5}, set(rows[3:]))
+
+
+class ColumnSortArenaSweatsTests(unittest.TestCase):
+    def check(self, order, descending, expected):
+        self.assertEqual(expected, sorted_ids(synthetic_arenasweats_population(), 'arenasweats',
+                                              order, descending))
+
+    def test_place_default_lower_first_tie_by_top3(self):
+        # 2,5 (2); 3,0 {3 (0,60), 1 (0,50)} ranking 3 antes de 1; 4
+        self.check('place', None, [2, 3, 1, 4])
+
+    def test_place_inverted_tie_still_by_top3(self):
+        self.check('place', True, [3, 1, 2, 4])
+
+    def test_top_default_higher_first(self):
+        self.check('top', None, [2, 3, 1, 4])
+
+    def test_top_ascending(self):
+        self.check('top', False, [1, 3, 2, 4])
+
+    def test_first_default_higher_first(self):
+        # 0,25 (3); 0,20 {2,1} ranking 2 antes de 1; 4
+        self.check('first', None, [3, 2, 1, 4])
+
+    def test_first_ascending(self):
+        self.check('first', False, [2, 1, 3, 4])
+
+    def test_games_default_higher_first(self):
+        # 1000 (1); 500 {2,3} ranking 2 antes de 3; 4
+        self.check('games', None, [1, 2, 3, 4])
+
+    def test_games_ascending(self):
+        self.check('games', False, [2, 3, 1, 4])
+
+    def test_pick_missing_last_both_directions(self):
+        # pick_percent: 0,12 (2) 0,10 (1); 3 sem valor e 4 sem fonte no fim
+        for descending, head in ((None, [2, 1]), (True, [2, 1]), (False, [1, 2])):
+            with self.subTest(descending=descending):
+                rows = sorted_ids(synthetic_arenasweats_population(), 'arenasweats', 'pick',
+                                  descending)
+                self.assertEqual(head, rows[:2])
+                self.assertEqual({3, 4}, set(rows[2:]))
+
+
+class ColumnSortNameTests(unittest.TestCase):
+    def population(self):
+        data = {'blitz': m(tier=1, avg_placement=3.5)}
+        return {1: ('Zeta', 'Zeta', data), 2: ('Élan', 'Elan', data),
+                3: ('alfa', 'alfa', data), 4: ('Beta', 'Beta', data)}
+
+    def test_name_default_a_to_z_ignoring_accent_and_case(self):
+        # alfa, Beta, Élan (=elan), Zeta
+        self.assertEqual([3, 4, 2, 1], sorted_ids(self.population(), 'blitz', 'name'))
+
+    def test_name_inverted(self):
+        self.assertEqual([1, 2, 4, 3], sorted_ids(self.population(), 'blitz', 'name', True))
+
+
+class ColumnSortMissingAlwaysLastTests(unittest.TestCase):
+    """Invariante: campeão sem a fonte fica no fim, em toda coluna de valor e direção."""
+
+    def test_without_source_is_last(self):
+        cases = (('blitz', synthetic_blitz_population()),
+                 ('opgg', synthetic_opgg_population()),
+                 ('arenasweats', synthetic_arenasweats_population()))
+        for source, champions in cases:
+            for column in ('tier', 'place', 'top', 'first', 'pick', 'games'):
+                if source == 'arenasweats' and column == 'tier':
+                    continue   # ninguém tem tier na ArenaSweats
+                if source == 'opgg' and column in ('place', 'top'):
+                    continue   # OP.GG não publica média nem top
+                for descending in (None, True, False):
+                    with self.subTest(source=source, column=column, descending=descending):
+                        rows = sorted_ids(champions, source, column, descending)
+                        self.assertEqual(4, rows[-1])
+
+
+class ColumnSortWithQueryTests(unittest.TestCase):
+    def test_query_filters_then_column_sort_applies(self):
+        # busca "e" (pt): Delta, Árvore, beta, Cesta, Épsilon; "lt" só Delta
+        # busca "ta" (normalizada): Delta, beta, Cesta -> games: 1 (100), 3 (100), 4 sem Blitz
+        # 100 {3,1} ranking 3 antes de 1; 4 no fim
+        rows = launcher.champion_rows(synthetic_blitz_population(), 'blitz', 'games', 'ta')
+        self.assertEqual([3, 1, 4], ids(rows))
+
+
+class UnknownOrderTests(unittest.TestCase):
+    def test_unknown_order_raises_value_error(self):
+        for order in ('winrate', 'Melhor', 'rank', ''):
+            with self.subTest(order=order):
+                with self.assertRaises(ValueError):
+                    launcher.champion_rows(synthetic_blitz_population(), 'blitz', order)
+
+    def test_unknown_order_raises_even_with_direction(self):
+        with self.assertRaises(ValueError):
+            launcher.champion_rows(synthetic_blitz_population(), 'blitz', 'winrate',
+                                   descending=True)
 
 
 class RealPackTests(unittest.TestCase):

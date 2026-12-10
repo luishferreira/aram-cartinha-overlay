@@ -21,17 +21,22 @@ from . import panel
 from .overlay import runtime_root
 from .runtime_reader import ArenaRuntime
 
-SOURCES = panel.SOURCES
+# OP.GG first in this tab (user request, 10/12/2026); the TAB panel keeps its own order.
+SOURCES = ('opgg', 'arenasweats', 'blitz')
 LABELS = panel.SOURCE_LABELS
 ORDERS = ('Ranking da fonte', 'Colocação média', 'Nome')
+# Sortable columns: clicking a header sorts by it, clicking again reverses. First click goes
+# best-first: lower is better for tier and placement, higher for the rates and games.
+SORTS = {'name': False, 'tier': False, 'place': False, 'top': True, 'first': True, 'pick': True, 'games': True}
+ORDER_SORT = {'Ranking da fonte': None, 'Colocação média': 'place', 'Nome': 'name'}
 # (key, header, width) of the champion table; header None means the source fills it in.
 COLUMNS = (('tier', 'Tier', 52), ('place', 'Média', 62), ('top', None, 70), ('first', '1º lugar', 70),
            ('pick', 'Escolha', 66), ('games', 'Jogos', 80))
-TOP_HEADER = {'arenasweats': 'Top 3', 'blitz': 'Top 4', 'opgg': 'Top 4'}
+TOP_HEADER = {'arenasweats': 'Top 3', 'blitz': 'Top 4', 'opgg': 'Top'}   # OP.GG publishes no top share
 # Blitz pick_rate is a per-player share (mean ~0,6%), the others look like presence per match
 # (mean ~10%): same word, different scales, so Blitz keeps its published name.
 PICK_HEADER = {'arenasweats': 'Escolha', 'blitz': 'pick_rate', 'opgg': 'Escolha'}
-NOTES = {'arenasweats': 'Master+ · sem tier de campeão; ordena por Top 3.',
+NOTES = {'arenasweats': 'Master+ · sem tier de campeão; ranking por Top 3.',
          'blitz': 'Tier 1 é o melhor.',
          'opgg': 'Tier 1 é o melhor. Colocação e win sem significado confirmado; não derivados.'}
 
@@ -86,13 +91,18 @@ def champion_metrics(runtime):
     return out
 
 
-def champion_rows(champions, source, order=ORDERS[0], query=''):
+def champion_rows(champions, source, order=ORDERS[0], query='', descending=None):
     """Rows of the table for one source: every champion, in the chosen order.
 
-    A champion the source does not cover stays in the list with '—' and goes last.
+    `order` is one of ORDERS or a column of SORTS; `descending` flips the column's best-first
+    direction when given. A champion without the value (or without the source) always goes last,
+    whatever the direction. Ties fall back to the source's ranking, then the name.
     """
     if source not in SOURCES:
         raise ValueError(f'Unknown Arena source: {source}')
+    column = ORDER_SORT.get(order, order)
+    if column is not None and column not in SORTS:
+        raise ValueError(f'Unknown order: {order}')
     wanted = normalized(query).strip()
     rows = []
     for gid, (name, name_en, sources) in champions.items():
@@ -101,15 +111,17 @@ def champion_rows(champions, source, order=ORDERS[0], query=''):
         values = numbers(source, sources.get(source) or {})
         covered = source in sources
         rows.append({'champion_id': gid, 'name': name, 'covered': covered, **values,
-                     'key': (not covered, ranking_key(source, values))})
-    if order == 'Nome':
-        rows.sort(key=lambda r: normalized(r['name']))
-    elif order == 'Colocação média':
-        rows.sort(key=lambda r: (r['place'] is None, r['place'] or 0, r['key'], normalized(r['name'])))
-    else:
-        rows.sort(key=lambda r: (r['key'], normalized(r['name'])))
+                     'rank_key': (not covered, ranking_key(source, values)), 'sort_name': normalized(name)})
+    rows.sort(key=lambda r: (r['rank_key'], r['sort_name']))           # ranking, the base order
+    if column == 'name':
+        rows.sort(key=lambda r: r['sort_name'], reverse=bool(descending))
+    elif column is not None:
+        flip = SORTS[column] if descending is None else descending
+        present = [r for r in rows if r[column] is not None]
+        present.sort(key=lambda r: r[column], reverse=flip)            # stable: ties keep the ranking
+        rows = present + [r for r in rows if r[column] is None]
     for row in rows:
-        row.pop('key')
+        row.pop('rank_key'), row.pop('sort_name')
     return rows
 
 
@@ -160,7 +172,7 @@ class ArenaTab:
         self.selected = None
         self.frame = tk.Frame(parent, bg=theme.BG)
         self.source = tk.StringVar(value=LABELS[SOURCES[0]])
-        self.order = tk.StringVar(value=ORDERS[0])
+        self.sort, self.descending = None, None     # None: the source's ranking
         self.search = tk.StringVar()
         self.build()
 
@@ -179,11 +191,11 @@ class ArenaTab:
         controls = tk.Frame(left, bg=theme.SURFACE)
         controls.pack(fill='x', pady=(12, 4))
         self.text(controls, 'Fonte', 9, theme.MUTED).pack(side='left', padx=(0, 6))
-        for variable, values, width in ((self.source, [LABELS[s] for s in SOURCES], 13), (self.order, list(ORDERS), 17)):
+        for variable, values, width in ((self.source, [LABELS[s] for s in SOURCES], 13),):
             combo = ttk.Combobox(controls, textvariable=variable, values=values, state='readonly', width=width,
                                  style='Cartinha.TCombobox')
             combo.pack(side='left', padx=(0, 10))
-            combo.bind('<<ComboboxSelected>>', lambda e: self.refresh())
+            combo.bind('<<ComboboxSelected>>', lambda e: self.source_changed())
         box = tk.Frame(controls, bg=theme.CONTROL, highlightthickness=2, highlightbackground=theme.CONTROL,
                        highlightcolor=theme.FOCUS)
         box.pack(side='left', fill='x', expand=True)
@@ -199,10 +211,10 @@ class ArenaTab:
                                   show='tree headings', style='Cartinha.Treeview', selectmode='browse', height=7)
         self.table.heading('#0', text='')
         self.table.column('#0', width=44, minwidth=44, stretch=False)
-        self.table.heading('name', text='Campeão')
+        self.table.heading('name', text='Campeão', command=lambda: self.sort_by('name'))
         self.table.column('name', width=150, stretch=True, anchor='w')
         for key, header, width in COLUMNS:
-            self.table.heading(key, text=header or '')
+            self.table.heading(key, text=header or '', command=lambda key=key: self.sort_by(key))
             self.table.column(key, width=width, stretch=False, anchor='w')
         scrollbar = ttk.Scrollbar(table_frame, orient='vertical', command=self.table.yview,
                                   style='Cartinha.Vertical.TScrollbar')
@@ -246,10 +258,15 @@ class ArenaTab:
 
     def draw(self):
         source = self.source_key
-        self.table.heading('top', text=TOP_HEADER[source])
-        self.table.heading('pick', text=PICK_HEADER[source])
+        headers = {'name': 'Campeão', **{k: h for k, h, _ in COLUMNS}, 'top': TOP_HEADER[source],
+                   'pick': PICK_HEADER[source]}
+        for key, header in headers.items():
+            if key == self.sort:
+                best_first = SORTS[key] if self.descending is None else self.descending
+                header += ' ▼' if best_first else ' ▲'
+            self.table.heading(key, text=header)
         self.note.configure(text=NOTES[source])
-        rows = champion_rows(self.champions, source, self.order.get(), self.search.get())
+        rows = champion_rows(self.champions, source, self.sort or ORDERS[0], self.search.get(), self.descending)
         self.table.delete(*self.table.get_children())
         for row in rows:
             image = self.portrait(row['champion_id'])
@@ -276,6 +293,20 @@ class ArenaTab:
             return self.photo(champion_id, 32) if self.photo else ''
         except Exception:      # a broken portrait archive costs the picture, never the row
             return ''
+
+    def source_changed(self):
+        """Another source has other columns: start again from its own ranking."""
+        self.sort, self.descending = None, None
+        self.refresh()
+
+    def sort_by(self, column):
+        """Header click: sort by the column best-first; the same header again reverses it."""
+        if self.sort == column:
+            current = SORTS[column] if self.descending is None else self.descending
+            self.descending = not current
+        else:
+            self.sort, self.descending = column, None
+        self.refresh()
 
     def choose(self, event=None):
         selection = self.table.selection()

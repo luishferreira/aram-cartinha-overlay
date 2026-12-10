@@ -322,8 +322,10 @@ Tudo fica em `tools/arena/` (acquire, adapters, pipeline, runtime, runtime_reade
 
 ## Aba Arena no launcher (10/12/2026)
 
-`tools/arena/launcher.py`: lista dos 173 campeões, uma fonte por vez (ArenaSweats, Blitz, OP.GG), e um detalhe com as três fontes lado a lado, cada uma com a própria escala. Sem cartas nem build por enquanto.
-- Ordem "Ranking da fonte": ArenaSweats por Top 3 (não publica tier de campeão); Blitz por tier e depois colocação média; OP.GG por tier e depois `rank`. Também "Colocação média" e "Nome". Campeão sem dado da fonte fica no fim com '—'.
+`tools/arena/launcher.py`: lista dos 173 campeões, uma fonte por vez (OP.GG, ArenaSweats, Blitz), e um detalhe com as três fontes lado a lado, cada uma com a própria escala. Sem cartas nem build por enquanto.
+- A OP.GG é a primeira fonte da aba, no seletor e no detalhe (pedido do usuário, 10/12/2026). O painel do TAB mantém a ordem dele.
+- Ordem inicial "Ranking da fonte": ArenaSweats por Top 3 (não publica tier de campeão); Blitz por tier e depois colocação média; OP.GG por tier e depois `rank`.
+- Os cabeçalhos ordenam: o primeiro clique põe o melhor em cima (menor para tier e colocação, maior para taxas e jogos) e o segundo inverte. Quem não tem o valor fica sempre no fim, nas duas direções; empates seguem o ranking da fonte.
 - Tier 1 é o melhor, para campeões, nas duas fontes. Observado no pacote de 10/12: OP.GG tier 1 = ranks 1–38; Blitz, colocação média de 3,33 (T1) a 3,66 (T5), monotônica. Para cartas, a escala da Blitz segue a confirmar.
 - 1º lugar da OP.GG = `first_place / play` (mesma fonte e escopo; média ≈16,7%, perto dos 16,5% do `top_1_percent` da Blitz). É a única métrica derivada; `win` e `total_place` seguem sem derivação.
 - `pick_rate` da Blitz é outra escala (média ≈0,6%, fatia por jogador) que a escolha das outras duas (≈10%, provável presença por partida, a confirmar). Por isso a Blitz mostra o nome publicado `pick_rate`, e não "Escolha".
