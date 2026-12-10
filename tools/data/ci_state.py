@@ -26,6 +26,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -56,6 +57,15 @@ EXTRA_PATTERNS = ['research/launcher-assets/current.json', 'research/launcher-as
 # Versioned in Git: the checkout's copy always wins, so a commit reaches the next run.
 VERSIONED = ['data/config/*.json', 'data/item-sets/export-exclusions.json']
 NAME = re.compile(r'daily-\d{8}-\d{4}|bootstrap-\d{8}-\d{4}')
+# A failed daily run, kept so the workflow can resume it instead of collecting everything again.
+PARTIAL_ASSET = 'partial.tar.gz'
+DAILY = re.compile(r'daily-\d{8}-\d{4}')
+DAILY_RECORDS = 'data/local/daily-data/runs'
+# Generated outputs a resumed run builds again: not kept (the research SQLite alone is GBs).
+PARTIAL_OUTPUTS = ('data/pipeline', 'data/runtime', 'data/item-sets', 'data/build-classification',
+                   'data/recommendation')
+# Steps that write those outputs: a resumed run repeats them, whatever had finished before.
+REBUILT_STEPS = ('build', 'verify', 'derive', 'runtime', 'publish')
 
 
 def sha256(path):
@@ -202,6 +212,121 @@ def unpack(archive_path, root):
     return state
 
 
+def partial_files(root, name):
+    """A failed run's collected data and its record, as {relative POSIX path: file}."""
+    root = Path(root)
+    intake, record = root/'data/intake'/name, root/DAILY_RECORDS/name
+    found = {}
+    for base in (intake, record):
+        for path in sorted(base.rglob('*')):
+            if not path.is_file() or path.is_symlink():
+                continue
+            inner = path.relative_to(base).as_posix()
+            if base == intake and any(inner == o or inner.startswith(o+'/') for o in PARTIAL_OUTPUTS):
+                continue
+            found[path.relative_to(root).as_posix()] = path
+    return found
+
+
+def partial_allowed(relative, name):
+    path = PurePosixPath(relative)
+    if path.is_absolute() or '..' in path.parts or '\\' in relative or ':' in relative:
+        return False
+    return relative.startswith((f'data/intake/{name}/', f'{DAILY_RECORDS}/{name}/'))
+
+
+def latest_unfinished(root):
+    """The newest daily run of the checkout when it failed or never finished, else None (a run
+    that completed or whose publish checks failed is final: nothing to resume)."""
+    records = Path(root)/DAILY_RECORDS
+    names = sorted(p.name for p in records.iterdir() if p.is_dir() and DAILY.fullmatch(p.name)) \
+        if records.exists() else []
+    if not names or not (records/names[-1]/'daily.json').exists():
+        return None
+    status = read(records/names[-1]/'daily.json').get('status')
+    return names[-1] if status in ('failed', 'running') else None
+
+
+def pack_partial(root, name, output):
+    """Archive a failed daily run with the state it was seeded from. 'running' counts as failed:
+    a job cancelled or timed out mid-step never writes its outcome, and its collection is the
+    most costly to lose (a long ARAMGG acquisition)."""
+    root = Path(root)
+    if not DAILY.fullmatch(name):
+        raise ValueError('Only a daily run can be saved for resume')
+    record = read(root/DAILY_RECORDS/name/'daily.json')
+    if record.get('status') not in ('failed', 'running'):
+        raise ValueError(f'Only a failed run is saved for resume (status {record.get("status")!r})')
+    files = partial_files(root, name)
+    manifest = {'schema_version': 1, 'kind': 'aram-cartinha-daily-partial', 'name': name,
+                'based_on': read(root/RESTORED)['name'], 'failed_step': record.get('failed_step'),
+                'only': record.get('only'), 'created_at': datetime.now(timezone.utc).isoformat(),
+                'files': {f: sha256(p) for f, p in files.items()}}
+    with tarfile.open(output, 'w:gz', compresslevel=6) as archive:
+        payload = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+        info = tarfile.TarInfo('partial.json')
+        info.size = len(payload)
+        archive.addfile(info, io.BytesIO(payload))
+        for relative, path in files.items():
+            archive.add(path, arcname=relative, recursive=False)
+    if Path(output).stat().st_size > ASSET_LIMIT:
+        raise ValueError('Partial run exceeds the release asset limit')
+    return manifest
+
+
+def unpack_partial(archive_path, root):
+    """Extract a saved failed run into a checkout restored from the same state, verifying every
+    path and hash, then reopen its record so --resume rebuilds the outputs that were not kept."""
+    root = Path(root)
+    restored = read(root/RESTORED)['name']
+    with tarfile.open(archive_path, 'r:gz') as archive:
+        members = archive.getmembers()
+        if not members or members[0].name != 'partial.json':
+            raise ValueError('Partial archive has no manifest')
+        manifest = json.loads(archive.extractfile(members[0]).read())
+        if manifest.get('schema_version') != 1 or manifest.get('kind') != 'aram-cartinha-daily-partial':
+            raise ValueError('Unsupported partial archive')
+        name = manifest['name']
+        if not DAILY.fullmatch(name):
+            raise ValueError('Unexpected partial run name')
+        if manifest['based_on'] != restored:
+            # A newer run was published since: resuming would mix its data with an older seed.
+            raise SystemExit(f'{name} was collected on state {manifest["based_on"]}, but the newest state is '
+                             f'{restored}; start a new run instead of resuming.')
+        names = [m.name for m in members[1:]]
+        if sorted(names) != sorted(manifest['files']) or len(set(names)) != len(names):
+            raise ValueError('Partial archive does not match its manifest')
+        for member in members[1:]:
+            if not member.isfile() or not partial_allowed(member.name, name):
+                raise ValueError('Unexpected entry in partial archive: '+member.name)
+        with tempfile.TemporaryDirectory(dir=root) as scratch:
+            scratch = Path(scratch)
+            for member in members[1:]:
+                target = scratch/member.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(member) as source, target.open('wb') as stream:
+                    stream.write(source.read())
+                if sha256(target) != manifest['files'][member.name]:
+                    raise ValueError('Partial file changed: '+member.name)
+            for relative in manifest['files']:
+                target = root/relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (scratch/relative).replace(target)
+    record_path = root/DAILY_RECORDS/name/'daily.json'
+    record = read(record_path)
+    for step in REBUILT_STEPS:
+        record['steps'].pop(step, None)
+    record['status'] = 'failed'
+    # Versioned configuration: the checkout's copy wins, so a fix committed after the failure
+    # (an alias, a rule) reaches the resumed build, as in a new run.
+    config = root/'data/intake'/name/'data/config'
+    if config.exists() and (root/'data/config').exists():
+        shutil.rmtree(config)
+        shutil.copytree(root/'data/config', config)
+    record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
+    return manifest
+
+
 class StateRepository(GitHub):
     def __init__(self, repository=STATE_REPOSITORY):
         token = os.environ.get('DATA_STATE_TOKEN')
@@ -217,8 +342,8 @@ class StateRepository(GitHub):
                   and NAME.fullmatch(r['tag_name'][6:]) and any(a['name'] == ASSET for a in r.get('assets', []))]
         return sorted(result, key=lambda r: r['tag_name'][6:].split('-', 1)[1], reverse=True)
 
-    def download(self, release, target):
-        asset = next(a for a in release['assets'] if a['name'] == ASSET)
+    def download(self, release, target, name=ASSET):
+        asset = next(a for a in release['assets'] if a['name'] == name)
         # The API answers with a redirect to storage; the token must not follow it.
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args, **kwargs):
@@ -247,6 +372,33 @@ class StateRepository(GitHub):
         release = self.call('POST', f'{self.api}/releases', json.dumps(body).encode())
         self.upload(release, archive_path, ASSET, 'application/gzip')
         return release
+
+    def partials(self):
+        """Saved failed runs, newest first."""
+        releases = self.call('GET', f'{self.api}/releases?per_page=100') or []
+        result = [r for r in releases if r['tag_name'].startswith('partial-') and DAILY.fullmatch(r['tag_name'][8:])
+                  and any(a['name'] == PARTIAL_ASSET for a in r.get('assets', []))]
+        return sorted(result, key=lambda r: r['tag_name'][8:], reverse=True)
+
+    def save_partial(self, archive_path, manifest):
+        """Keep one failed run: the new one replaces any older (only the newest can be resumed)."""
+        # A resumed run that fails again has the same name: its release is replaced too.
+        self.delete_releases(self.partials())
+        body = {'tag_name': 'partial-'+manifest['name'],
+                'name': f"Execução com falha {manifest['name']} · {manifest.get('failed_step')}",
+                'body': json.dumps({k: v for k, v in manifest.items() if k != 'files'}, ensure_ascii=False, indent=2),
+                'prerelease': True}
+        release = self.call('POST', f'{self.api}/releases', json.dumps(body).encode())
+        self.upload(release, archive_path, PARTIAL_ASSET, 'application/gzip')
+        return release
+
+    def delete_releases(self, releases):
+        removed = []
+        for release in releases:
+            self.call('DELETE', f'{self.api}/releases/{release["id"]}')
+            self.call('DELETE', f'{self.api}/git/refs/tags/{release["tag_name"]}')
+            removed.append(release['tag_name'])
+        return removed
 
     def prune(self, keep=KEEP_RECENT):
         """Delete states beyond the newest `keep`, except the newest of each patch."""
@@ -287,7 +439,34 @@ def save(source, name, details, repository=None, keep=KEEP_RECENT):
         archive = Path(scratch)/ASSET
         state = pack(source, archive, name, details)
         repository.save(archive, state)
-    return {'saved': 'state-'+name, 'files': len(state['files']), 'removed': repository.prune(keep)}
+    # A published run supersedes any failed one: its data is older than the new state.
+    removed_partials = repository.delete_releases(repository.partials())
+    return {'saved': 'state-'+name, 'files': len(state['files']), 'removed': repository.prune(keep),
+            'removed_partials': removed_partials}
+
+
+def save_partial(root, name, repository=None):
+    repository = repository or StateRepository()
+    with tempfile.TemporaryDirectory() as scratch:
+        archive = Path(scratch)/PARTIAL_ASSET
+        manifest = pack_partial(root, name, archive)
+        size = archive.stat().st_size
+        release = repository.save_partial(archive, manifest)
+    return {'saved': release['tag_name'], 'files': len(manifest['files']), 'failed_step': manifest['failed_step'],
+            'bytes': size}
+
+
+def restore_partial(root, repository=None):
+    repository = repository or StateRepository()
+    partials = repository.partials()
+    if not partials:
+        raise SystemExit('No failed run saved to resume; start a new run.')
+    with tempfile.TemporaryDirectory() as scratch:
+        archive = Path(scratch)/PARTIAL_ASSET
+        repository.download(partials[0], archive, PARTIAL_ASSET)
+        manifest = unpack_partial(archive, root)
+    return {'restored': manifest['name'], 'failed_step': manifest['failed_step'], 'only': manifest.get('only'),
+            'files': len(manifest['files'])}
 
 
 def main():
@@ -298,7 +477,23 @@ def main():
     restore_parser.add_argument('--root', type=Path, default=ROOT)
     save_parser = commands.add_parser('save', help='Save the state of a published daily intake')
     save_parser.add_argument('--intake', type=Path, required=True)
+    partial_parser = commands.add_parser('save-partial', help='Save a failed daily run so the workflow can resume it')
+    partial_parser.add_argument('--latest', action='store_true',
+                                help='The newest daily run of this checkout, when it failed or never finished')
+    resume_parser = commands.add_parser('restore-partial',
+                                        help='Download the saved failed run into a checkout restored from its state')
+    resume_parser.add_argument('--root', type=Path, default=ROOT)
     args = parser.parse_args()
+    if args.command == 'save-partial':
+        name = latest_unfinished(ROOT)
+        if not name:
+            print('No failed or unfinished daily run: nothing to resume.')
+            return 0
+        print(json.dumps(save_partial(ROOT, name), ensure_ascii=False, indent=2))
+        return 0
+    if args.command == 'restore-partial':
+        print(json.dumps(restore_partial(args.root), ensure_ascii=False, indent=2))
+        return 0
     if args.command == 'bootstrap':
         result = save(ROOT, f'bootstrap-{datetime.now(timezone.utc):%Y%m%d-%H%M}', {'source': 'project'})
     elif args.command == 'restore':

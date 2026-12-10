@@ -18,8 +18,15 @@ on:
         description: First publication only (nothing published to compare with)
         type: boolean
         default: false
-      only_aramgg:
-        description: Collect only ARAMGG (the other sources keep the last published data)
+      only:
+        description: >-
+          Collect only these sources, comma-separated (aramkit, opgg, blitz, arammayhem, aramgg,
+          items:arammayhem, items:opgg, items:lemonnation; items need aramkit or blitz); empty = all.
+          The others keep the last published data
+        type: string
+        default: ''
+      resume:
+        description: Continue the last failed run from its failed step (collected data is not fetched again)
         type: boolean
         default: false
 
@@ -49,20 +56,36 @@ jobs:
         env:
           DATA_STATE_TOKEN: ${{ secrets.DATA_STATE_TOKEN }}
         run: python -m tools.data.ci_state restore --root .
+      - name: Restore the failed run to resume
+        if: github.event_name == 'workflow_dispatch' && inputs.resume
+        env:
+          DATA_STATE_TOKEN: ${{ secrets.DATA_STATE_TOKEN }}
+        run: python -m tools.data.ci_state restore-partial --root .
       - name: Collect, build and check
+        # Below the job's limit, so a slow run still leaves time to save what it collected.
+        timeout-minutes: 130
         env:
           ARAMGG_API_KEY: ${{ secrets.ARAMGG_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
           FIRST: ${{ github.event_name == 'workflow_dispatch' && inputs.first }}
-          ONLY_ARAMGG: ${{ github.event_name == 'workflow_dispatch' && inputs.only_aramgg }}
+          ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.only || '' }}
+          RESUME: ${{ github.event_name == 'workflow_dispatch' && inputs.resume }}
         run: |
-          flags=""
-          if [ "$PUBLISH" = "true" ]; then flags="$flags --publish"; fi
-          if [ "$FIRST" = "true" ]; then flags="$flags --first"; fi
-          if [ "$ONLY_ARAMGG" = "true" ]; then flags="$flags --only aramgg"; fi
+          set -- --aramgg-key-stdin
+          if [ "$PUBLISH" = "true" ]; then set -- "$@" --publish; fi
+          if [ "$FIRST" = "true" ]; then set -- "$@" --first; fi
+          # A resumed run keeps the sources it started with; daily refuses a different list.
+          if [ "$RESUME" = "true" ]; then set -- "$@" --resume; fi
+          if [ -n "$ONLY" ]; then set -- "$@" --only "$ONLY"; fi
           key="$ARAMGG_API_KEY"; unset ARAMGG_API_KEY
-          printf '%s\n' "$key" | python -m tools.data.daily --aramgg-key-stdin $flags
+          printf '%s\n' "$key" | python -m tools.data.daily "$@"
+      - name: Save the failed run to resume it later
+        # Also after the collect step timed out (its record stays 'running').
+        if: failure()
+        env:
+          DATA_STATE_TOKEN: ${{ secrets.DATA_STATE_TOKEN }}
+        run: python -m tools.data.ci_state save-partial --latest
       - name: Save state of the published run
         env:
           DATA_STATE_TOKEN: ${{ secrets.DATA_STATE_TOKEN }}

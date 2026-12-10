@@ -357,6 +357,30 @@ Atualização preparada em 24–25/11/2026 a partir da base 26.21 e notas oficia
   - Visual numa seleção real de Mayhem.
   - Itens exclusivos entre si: o catálogo não traz grupos únicos, então não são filtrados.
   - O job diário não roda `collect_items`. Item novo de patch aparece com "?" até alguém coletar de novo.
+- **Publicado (10/12):** os 44 ícones novos entraram no estado da nuvem (`state-daily-20261210-1144`), e o run 48538608740 publicou a geração `6fee4ea7d5caa6a2e5de1137` (16.23), já com builds. A ref. de itens do OP.GG ficou degradada. O data-auditor não foi rodado sobre esse pacote, e o app instalado mostrando as builds ainda está a confirmar.
+- O run agendado de 10/12 00:41Z falhou no `build` com "Validation rejected publication" (2 erros). A causa não foi investigada.
+
+### Job diário: refazer só o que falhou (10/12/2026, não commitado)
+
+- **`--only` com lista** (`daily.py`):
+  - Fontes aceitas: `aramkit`, `opgg`, `blitz`, `arammayhem`, `aramgg` e `items:*`. `aramkit` traz as condicionais. `items:*` exige `aramkit` ou `blitz`, as fontes que mostram troca de patch.
+  - O fetch coleta só as fontes públicas escolhidas. As demais mantêm o último pacote e ficam declaradas stale.
+  - Uma fonte escolhida que falha, inclusive dentro de um fetch que deu 0, deixa a rodada `failed` sem fallback, e o `--resume` repete só ela.
+  - Registros antigos com `only='aramgg'` continuam valendo.
+- **Retomada na nuvem** (`ci_state.py` e workflow):
+  - Uma rodada `failed`, ou `running` por timeout do passo de coleta (130 min, contra 150 do job), é salva como release `partial-<rodada>` com a coleta e o registro, sem as saídas geradas.
+  - Fica só um parcial; uma publicação apaga os parciais.
+  - O input `resume` restaura o estado e o parcial e continua da etapa que falhou. O build e as etapas seguintes rodam de novo, com a `data/config` do checkout.
+  - A retomada é recusada se outro estado foi publicado depois.
+  - O input booleano `only_aramgg` virou o texto `only`.
+- **Doc e testes:**
+  - Doc em `docs/data/aramgg-api.md`.
+  - O rules-reviewer foi aplicado.
+  - `tests/test_spec_daily_partial_resume.py` tem 95 testes e pegou um bug (`--only aramkit` normalizado duas vezes), já corrigido.
+- **A confirmar:**
+  - O workflow ainda não foi exercitado no GitHub; o tamanho do parcial depende do seed copiado (limite de 2 GB).
+  - `collected_at` usa a hora do passo `sources`, então uma retomada dias depois data a coleta como mais nova.
+  - Uma rodada `--only` sem `aramkit`/`blitz` não detecta troca de patch.
 
 ## 7. Próximos passos
 
