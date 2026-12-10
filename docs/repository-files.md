@@ -5,7 +5,7 @@ O repositório guarda código, scripts de coleta/normalização, comandos de abe
 Ficam fora dos commits:
 
 - `data/local/`: capturas, logs, nomes visíveis de jogadores, histórico, dependências locais e backups dos arsenais da conta;
-- SQLite e gerações em `data/pipeline/`, `data/runtime/`, `data/item-sets/runs/` e `data/build-classification/runs/`;
+- SQLite e gerações em `data/pipeline/`, `data/runtime/`, `data/item-sets/runs/`, `data/build-classification/runs/`, `data/arena/` (coletas e runs de Arena) e `data/runtime-arena/`;
 - coletas, respostas HTML/JSON, downloads e inspeções de aplicativos em `research/`, preservando scripts e relatórios escritos;
 - entradas, resultados derivados, registros gerados e ponteiros para gerações ausentes no clone;
 - fixtures de imagens capturadas de partidas em `tests/fixtures/tab-icons-yasuo/`, `visual-selection/` e `yasuo-reroll/`;

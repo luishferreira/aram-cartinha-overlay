@@ -29,11 +29,13 @@ from tools.live.windows_host import WindowsHost
 from tools.live.session_history import load_history, process_key
 from tools.live.source_cards import SourceCards, combo_rows
 from tools.live.compact_overlay import CompactCards
-from tools.live.offer_layouts import FOUR, MAX_SLOTS, card_layout
+from tools.live.offer_layouts import FOUR, MAX_SLOTS, card_layout, centers
 from tools.recommendation.build_groups import infer as infer_group
 from tools.live.hotkeys import OverlayHotkeys
 from tools.live.data_paths import active_pack, resource
 from tools.ui import theme
+# App shell seam: Arena lives in tools/arena; only its mode check and panel are used here.
+from tools.arena.mode import is_arena_live
 
 LEGEND = "AK ARAMKit · BL Blitz\nOP OP.GG · AM ARAM Mayhem"
 LEGEND_MATCHES = 3  # the legend lives in the launcher; in game it only helps the first matches
@@ -110,6 +112,13 @@ class DebugApp:
         self.compact = CompactCards(self.root, self.host, demo=args.demo, log=self.log, on_close=self.close)
         self.compact.on_group = self.choose_group
         self.group_choice = {"champion": None, "manual": None}
+        self.arena = None
+        self.arena_panel = None
+        self.arena_failed = False
+        self.arena_offer = None
+        self.arena_name_index = False   # not loaded yet; None means no Arena pack
+        self.arena_updates, self.arena_applied = None, 0
+        self.arena_names_epoch = 0   # bumped when the Arena pack changes; a late old index is dropped
         if not args.demo:
             self.log("overlay_capture_exclusion", windows=self.host.capture_exclusions,
                      all_excluded=all(self.host.capture_exclusions.values()))
@@ -123,6 +132,11 @@ class DebugApp:
         if not args.demo:
             from tools.launcher.window import Launcher
             self.launcher = Launcher(self.root,self.stop,self.close,root=ROOT,on_data=self.reload_data)
+            try:   # Arena's own data channel: a failure here never touches the Mayhem data
+                from tools.arena.overlay import start_data_updates
+                self.arena_updates = start_data_updates(self.stop, self.log)
+            except Exception as error:
+                self.log("arena_data_updates_error", error_type=type(error).__name__)
         self.hotkey_retry_at = time.monotonic()+2
         self.hotkey_error = len(self.hotkeys.registered) != 2
         if self.hotkey_error:
@@ -204,6 +218,115 @@ class DebugApp:
             atomic_json(self.local / "matches" / f"{state['match_key']}.json", state)
         self.persisted = fingerprint
 
+    def note_live(self, key, payload, champion):
+        """Called by the collector on each local API reading: is this an Arena (CHERRY) match?"""
+        with self.lock:
+            if is_arena_live(payload):
+                # Arena even when the champion is not resolved: the Mayhem panel must stay hidden.
+                resolved = champion.get("status") == "resolved"
+                if (self.arena or {}).get("key") != key:
+                    self.log("arena_match", champion_id=champion.get("champion_id") if resolved else None)
+                    self.arena_failed = False
+                self.arena = {"key": key, "champion_id": champion["champion_id"] if resolved else None,
+                              "name": champion["name"] if resolved else None, "at": time.monotonic()}
+            elif payload:
+                self.arena = None
+
+    def is_arena_payload(self, payload):
+        return is_arena_live(payload)
+
+    def arena_active(self, key):
+        """This match was seen as Arena in the last 15 s (kept through a local API gap)."""
+        with self.lock:
+            arena = getattr(self, "arena", None)
+            return bool(arena and arena["key"] == key and time.monotonic() - arena["at"] < 15)
+
+    def arena_names(self):
+        """OCR names restricted to Arena cards (collector thread); loaded once, None without a pack."""
+        with self.lock:
+            index, epoch = self.arena_name_index, getattr(self, "arena_names_epoch", 0)
+        if index is not False:
+            return index
+        from tools.arena.overlay import offer_names
+        from tools.live.common import normalized
+        try:
+            index = offer_names(normalized)
+        except Exception as error:   # e.g. a damaged pack: no Arena reading, logged once
+            index = None
+            self.log("arena_names_error", error_type=type(error).__name__, detail=str(error))
+        with self.lock:
+            # A data reload or a new Arena pack meanwhile wins over this (older) index.
+            if self.arena_name_index is False and getattr(self, "arena_names_epoch", 0) == epoch:
+                self.arena_name_index = index
+        self.log("arena_names", loaded=index is not None, names=len(index or {}))
+        return index
+
+    def note_arena_offer(self, key, reading, layout):
+        """Called by the collector with the lock held: the Arena offer on screen, kept briefly.
+
+        A partial reading that still agrees with the current offer (hover, reroll animation)
+        keeps it on screen; anything else waits for a full reading.
+        """
+        if reading.get("status") != "observed":
+            current = getattr(self, "arena_offer", None)
+            seen = {(c["slot"], c["id"]) for c in reading.get("recognized_slots") or []}
+            if current and current["key"] == key and seen and seen <= {(c["slot"], c["id"]) for c in current["cards"]}:
+                current["at"] = time.monotonic()
+            return
+        cards = [{"slot": c["slot"], "id": c["id"]} for c in reading["cards"]]
+        signature = tuple(c["id"] for c in cards)
+        if (self.arena_offer or {}).get("signature") != signature or (self.arena_offer or {}).get("key") != key:
+            self.log("arena_offer", cards=list(signature), layout=layout)
+        self.arena_offer = {"key": key, "cards": cards, "layout": layout, "signature": signature,
+                            "at": time.monotonic()}
+
+    def arena_view(self, now):
+        with self.lock:
+            arena = dict(self.arena) if self.arena else None
+            offer = getattr(self, "arena_offer", None)
+            offer = dict(offer) if offer else None
+        if not arena or now - arena["at"] >= 15:
+            return None
+        # The offer tags follow the screen: shown while readings keep confirming it.
+        fresh = offer and offer["key"] == arena["key"] and now - offer["at"] < 1.5
+        arena["offer"] = offer if fresh else None
+        return arena
+
+    def show_arena(self, arena, game, visible):
+        """Arena panel in its own guard: a failure is logged once and disables the panel for the match."""
+        if self.arena_failed:
+            if arena is None and self.arena_panel is not None:
+                try:
+                    self.arena_panel.hide()
+                    self.arena_panel.hide_offer()
+                except Exception:
+                    pass
+            return
+        try:
+            if arena is None:
+                self.arena_panel.hide()
+                self.arena_panel.hide_offer()
+                return
+            if self.arena_panel is None:
+                from tools.arena.overlay import ArenaPanel
+                self.arena_panel = ArenaPanel(self.root, self.host, log=self.log)
+            self.arena_panel.update(arena["champion_id"], arena["name"], game, visible)
+            offer = arena.get("offer")
+            # Mutually exclusive: the TAB panel (left, may cross a four-card slot 0) or the card tags.
+            if offer and self.enabled and not visible and arena["champion_id"] is not None:
+                self.arena_panel.update_offer(arena["champion_id"], offer["cards"], centers(offer["layout"]), game)
+            else:
+                self.arena_panel.hide_offer()
+        except Exception:
+            self.arena_failed = True
+            self.log("arena_panel_error", detail=traceback.format_exc())
+            try:
+                if self.arena_panel is not None:
+                    self.arena_panel.hide()
+                    self.arena_panel.hide_offer()
+            except Exception:
+                pass
+
     def tick(self):
         if self.stop.is_set():
             return
@@ -238,6 +361,17 @@ class DebugApp:
                 view = self.tracker.view(now)
                 tags = [dict(t) if t else None for t in self.offer_tags]
             show = self.enabled and (self.args.demo or (bool(game) and self.host.tab_pressed()))
+            try:   # an Arena failure never stops the Mayhem tick
+                self.reload_arena_if_applied()
+            except Exception as error:
+                self.log("arena_reload_error", error_type=type(error).__name__)
+            arena = None if self.args.demo else self.arena_view(now)
+            if arena:
+                self.show_arena(arena, game, show)
+                show = False   # the Mayhem panel stays hidden during Arena
+                tags = [None]*MAX_SLOTS   # and so do the Mayhem card tags
+            elif self.arena_panel is not None:
+                self.show_arena(None, game, False)
             if show:
                 if self.root.state() == "withdrawn":
                     self.root.deiconify()
@@ -387,6 +521,23 @@ class DebugApp:
             self.panel_height = height
             self.root.geometry(f"{self.panel_width}x{height}{self.root.winfo_x():+d}{self.root.winfo_y():+d}")
 
+    def reload_arena_if_applied(self):
+        """A new Arena pack was switched in (only with League closed): re-open it on next use."""
+        updates = self.arena_updates
+        if updates is None or updates.applied == self.arena_applied:
+            return
+        self.arena_applied = updates.applied
+        panel, self.arena_panel = self.arena_panel, None
+        with self.lock:
+            self.arena_name_index = False
+            self.arena_names_epoch = getattr(self, "arena_names_epoch", 0) + 1
+        self.arena_failed = False
+        if panel is not None:
+            try:
+                panel.close()
+            except Exception:
+                pass
+
     def reload_data(self):
         """Launcher switched to a new data pack between matches: re-read what the overlay shows."""
         old = self.source_cards
@@ -396,6 +547,9 @@ class DebugApp:
         rows = json.loads(resource(ROOT,'augments-ptbr.json','research/public-snapshots/opgg-augments-ptbr.json').read_text(encoding="utf-8"))["data"]
         self.labels = {row["id"]: row["name"] for row in rows}
         self.names = load_names(ROOT)
+        with self.lock:
+            self.arena_name_index = False
+            self.arena_names_epoch = getattr(self, "arena_names_epoch", 0) + 1
         self.source_drawn = [None]*MAX_SLOTS
         pack = active_pack(ROOT, verify_files=False)
         self.log("data_pack_applied", generation=pack[1]["generation"] if pack else None)
@@ -407,7 +561,11 @@ class DebugApp:
         if collector is not None:
             collector.ocr_session.close()
         self.hotkeys.close()
-        self.root.destroy()
+        try:
+            if self.arena_panel is not None:
+                self.arena_panel.close()
+        finally:
+            self.root.destroy()
 
     def run_loop(self):
         try:

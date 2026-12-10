@@ -52,6 +52,9 @@ node_modules/
 !/data/config/identity-aliases.json
 !/data/config/availability-observations.json
 !/data/config/patch-workflow.json
+!/data/config/arena/
+/data/config/arena/*
+!/data/config/arena/identity-aliases.json
 
 !/data/item-sets/
 /data/item-sets/*

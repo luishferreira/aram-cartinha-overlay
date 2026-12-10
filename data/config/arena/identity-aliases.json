@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "notes": "Explicit Arena identity decisions only. Each entry must match the source, id and published name exactly; anything else keeps the source namespace. Never inferred.",
+  "augments": [
+    {
+      "source": "arenasweats",
+      "external_id": "393",
+      "external_name": "Quest: Icathia's Fall",
+      "canonical_id": "arena-augment:game:393",
+      "catalog_name": "Icathia's Fall",
+      "evidence": "Same game id, prismatic rarity and icon 393.webp; ArenaSweats adds the 'Quest:' prefix that the OP.GG catalog omits for this card.",
+      "decided_by": "user",
+      "decided_at": "2026-12-09"
+    }
+  ]
+}

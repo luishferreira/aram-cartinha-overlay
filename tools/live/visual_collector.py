@@ -78,6 +78,7 @@ class VisualCollector:
         # Panel layout last seen in this match (three or four cards): checked first by the probe.
         self.layout_hint = THREE
         self.mode_logged = None
+        self.last_arena_unread = None
 
     def bind(self, game):
         key = process_key(game)
@@ -169,11 +170,14 @@ class VisualCollector:
                     self.note_layout(layout)
                     self.sequence += 1
                     self.latest = (self.key, self.sequence, now, image, panel, tab, cursor, layout)
+                    # An Arena match never feeds the Mayhem tags, choices, ledger or history.
+                    arena_match = self.arena_match(self.key)
                     self.app.tracker.visible = panel
-                    self.tags.frame(image,panel,now,panel == "present" and offer_occluded(image, layout),layout)
-                    self.app.offer_tags = copy.deepcopy(self.tags.tags)
-                    selected_slot = self.detector.update(image, now, panel, layout)
-                    if panel == "present":
+                    if not arena_match:
+                        self.tags.frame(image,panel,now,panel == "present" and offer_occluded(image, layout),layout)
+                        self.app.offer_tags = copy.deepcopy(self.tags.tags)
+                    selected_slot = None if arena_match else self.detector.update(image, now, panel, layout)
+                    if panel == "present" and not arena_match:
                         self.update_offer_context(image, now)
                     if selected_slot is not None:
                         self.animation_choice(selected_slot, image, now)
@@ -182,7 +186,7 @@ class VisualCollector:
                     # A visually closed panel never means 'nothing was selected'.
                     if panel == "absent" and now-self.offer_started > .4:
                         self.app.tracker.offer = None
-                    if tab and self.cells and now-self.cells_at < 4 and now-self.last_icon_scan > .1:
+                    if tab and not arena_match and self.cells and now-self.cells_at < 4 and now-self.last_icon_scan > .1:
                         self.scan_icons(image, now)
                         self.last_icon_scan = now
                     if not tab:
@@ -212,6 +216,15 @@ class VisualCollector:
         if layout and layout != self.layout_hint:
             self.app.log("offer_layout", layout=layout, previous=self.layout_hint)
             self.layout_hint = layout
+
+    # Arena hooks of the app shell; a host without them (tests, tools) is plain Mayhem.
+    def arena_payload(self, payload):
+        check = getattr(self.app, "is_arena_payload", None)
+        return callable(check) and check(payload) is True
+
+    def arena_match(self, key):
+        check = getattr(self.app, "arena_active", None)
+        return callable(check) and check(key) is True
 
     def note_mode(self, key, payload):
         """Once per match: the game mode fields of the local API, to learn whether the four-card
@@ -396,17 +409,53 @@ class VisualCollector:
                         continue
                     if payload:
                         champion = identify_champion(payload, self.app.catalog)
-                        if champion.get("status") == "resolved":
+                        arena_payload = self.arena_payload(payload)
+                        if champion.get("status") == "resolved" and not arena_payload:
                             self.app.tracker.set_match(key, champion, time.monotonic())
                         active = payload.get("activePlayer") or {}
                         names = [active.get("riotIdGameName"), active.get("summonerName"), player_identity(active)]
                         self.player_names = {normalized(n.split("#")[0]) for n in names if n}
-                        self.note_level(payload, time.monotonic())
+                        if not arena_payload:
+                            self.note_level(payload, time.monotonic())
                         self.note_mode(key, payload)
+                        note_live = getattr(self.app, "note_live", None)
+                        if note_live:
+                            note_live(key, payload, champion)
                 if not fresh:
                     continue
-                if payload and payload.get("gameData", {}).get("gameMode") not in (None,"KIWI"):
+                # A momentary local API failure keeps an Arena match in Arena (never the Mayhem path).
+                arena = self.arena_payload(payload) or (payload is None and self.arena_match(key))
+                if payload and not arena and payload.get("gameData", {}).get("gameMode") not in (None,"KIWI"):
                     self.app.stop.wait(.5)
+                    continue
+                if arena:
+                    # Arena offers use the same screen and title positions; only Arena names are read,
+                    # and the result goes to the Arena panel, never to the Mayhem ledger or tags.
+                    names = self.app.arena_names()
+                    if panel != "present" or tab or names is None:
+                        self.app.stop.wait(.3)
+                        continue
+                    path = self.app.run / "ocr-input.bmp"
+                    image.save(path)
+                    screen = capture(path, True, native_titles=True, input_image=path, session=self.ocr_session,
+                                     title_layout=layout)
+                    if screen.get("ocr_status") != "recognized":
+                        raise RuntimeError("Windows OCR failed: "+str(screen.get("ocr_error") or screen.get("ocr_status") or "no status"))
+                    screen.update(status="captured", width=1920, height=1080, panel_visibility=panel)
+                    reading = read_offer(screen, names, layout)
+                    with self.app.lock:
+                        if key == self.key and time.monotonic()-sampled_at <= 5:
+                            self.app.note_arena_offer(key, reading, layout)
+                    if reading.get("status") != "observed":
+                        signature = (reading.get("reason"), json.dumps(reading.get("failed_slots"), sort_keys=True))
+                        if signature != self.last_arena_unread:
+                            # Calibration data for the Arena screen; Mayhem acquisition files are untouched.
+                            self.app.log("arena_offer_unread", reason=reading.get("reason"),
+                                         failed_slots=reading.get("failed_slots"), layout=layout)
+                            self.last_arena_unread = signature
+                    else:
+                        self.last_arena_unread = None
+                    self.app.stop.wait(.12)
                     continue
                 if panel != "present" and not tab:
                     self.app.stop.wait(.3)

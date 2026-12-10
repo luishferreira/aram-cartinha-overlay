@@ -65,3 +65,9 @@ Essa hierarquia é a orientação para a próxima evolução da apresentação. 
 ## Destaque do maior Keitinha Score
 
 Decisão do usuário (12/2026), no redesenho do overlay: o score da carta com o maior Keitinha Score da oferta recebe fundo dourado. A comparação usa o valor exibido no cabeçalho (inteiro); empate, menos de dois scores definidos ou score indefinido não marcam carta. É apresentação do score existente, sem nova regra de recomendação: os quatro tiers originais, o pick e as evidências continuam visíveis, e ausência continua sem virar veto. A regra fica em `tools/recommendation/keitinha_score.py` (`highest_score_slot`).
+
+## Arena no mesmo app
+
+Decisão do usuário (09/12/2026): a Arena (toda fila com `gameMode` CHERRY) entra no mesmo app do Mayhem, sem um segundo app. O código, os dados, as runs e o runtime da Arena ficam separados em `tools/arena/`, `data/arena/` e `data/runtime-arena/`. A única costura fica no casco do app: `tools/live/debug_overlay.py` e `tools/launcher/state.py` podem importar `tools.arena.mode` (detecção) e `tools.arena.overlay` (painel), e nada mais de Arena. Na Arena, a leitura de ofertas, o Keitinha Score, a importação de arsenais e as atualizações de dados do Mayhem não rodam. Detalhes em `docs/arena/design.md`.
+
+Ampliação (decisão do usuário, 10/12/2026): o build (`tools/release/build_windows.py`) pode importar `tools.arena.channel`, e só ele, para embutir no app o pacote de runtime de Arena ativo no projeto. O pacote é opcional: sem um válido, o build segue só com o Mayhem e registra o motivo em `version.json`/`build-manifest.json` (`arena_skipped`), para que um problema na Arena nunca bloqueie uma release. O app instalado usa o mais novo entre o pacote embutido e o baixado pelo canal de Arena.

@@ -29,6 +29,8 @@ data/local/windows-build-env/Scripts/python.exe -m tools.release.build_windows -
 
 Foi usado PyInstaller 6.22.3 e Inno Setup 7.1.1 x64. O compilador Inno foi baixado da release oficial com verificação de hash e assinatura Authenticode válida de Pyrsys B.V. O script presume que o pacote de dados ativo já foi gerado/validado conforme [a documentação da base](runtime-data-pack.md).
 
+O build também embute o pacote de runtime de Arena ativo no projeto, se ele for válido (`tools.arena.channel.bundle`). O pacote é opcional: sem ele, o build segue só com o Mayhem e avisa no fim. Os campos `arena_generation`, `arena_manifest_sha256` ou `arena_skipped` em `version.json` e `build-manifest.json` registram o que entrou. Antes de publicar, conferir que a geração embutida é a mesma publicada em `arena-data-latest` e auditada. A cada atualização, o instalador apaga `{app}\data\runtime-arena` antes de copiar. O `--self-test` não verifica o pacote de Arena.
+
 Os fontes de empacotamento ficam em `packaging/windows/`. O resultado fica em `dist/<versão>/`, incluindo ZIP portátil, Setup, `SHA256SUMS.txt` e `build-manifest.json`. Os binários ficam fora do Git; são anexos de release. O manifesto registra commit e se havia alterações locais no build, sem alegar uma compilação binária determinística.
 
 Os scripts PowerShell de OCR/captura são recursos explícitos do bundle. A execução de utilitários do Windows usa o caminho do sistema e limpa temporariamente a configuração de busca de DLLs do PyInstaller para o processo filho. Dependências Python são carregadas do próprio bundle.

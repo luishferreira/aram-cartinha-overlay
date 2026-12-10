@@ -447,8 +447,9 @@ class Launcher:
                     pass
         labels={'offline':'LoL desconectado','connecting':'Conectando ao LoL…',
                 'unavailable':'Conexão indisponível','select':'Seleção de Mayhem',
-                'other_queue':'Outra fila','game':'Em partida','transition':'Atualizando seleção…'}
-        color=theme.POSITIVE if state in ('connected','select','game') else theme.WARNING if state in ('unavailable','connecting','transition') else MUTED
+                'other_queue':'Outra fila','arena':'Arena · painel na partida (TAB)','game':'Em partida',
+                'transition':'Atualizando seleção…'}
+        color=theme.POSITIVE if state in ('connected','select','game','arena') else theme.WARNING if state in ('unavailable','connecting','transition') else MUTED
         self.connection.configure(text='● '+labels.get(state,'LoL conectado'),fg=color)
         if not self.overlay_active:self.overlay_badge.pack(side='right')
         else:self.overlay_badge.pack_forget()
@@ -473,7 +474,7 @@ class Launcher:
         if state=='game':
             if not self.in_game:self.window.iconify()
             self.in_game=True
-        elif state in ('connected','select','other_queue'):
+        elif state in ('connected','select','other_queue','arena'):
             if self.in_game or phase=='ChampSelect' and phase!=self.previous_phase:self.show()
             self.in_game=False
         # A transient LCU disconnect is not evidence that the match ended.

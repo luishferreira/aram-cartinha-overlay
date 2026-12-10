@@ -8,6 +8,8 @@ import time
 from tools.items.lcu import Lcu, ClientUnavailable, LcuError
 from tools.live.data_paths import resource
 from tools.ui.theme import known_tier
+# App shell seam: only the Arena mode check; Arena data stays in tools/arena.
+from tools.arena.mode import is_arena_gameflow
 
 SPELLS = {1:'Purificar',3:'Exaustão',4:'Flash',6:'Fantasma',7:'Curar',11:'Golpear',
           12:'Teleporte',13:'Clareza',14:'Incendiar',21:'Barreira',32:'Marca'}
@@ -70,6 +72,10 @@ def read_snapshot(client):
     # Reject a select that ended while reading, rather than presenting stale choices.
     if client.request('GET','/lol-gameflow/v1/gameflow-phase')!='ChampSelect':
         return {'state':'transition','phase':None,'champion_id':None,'bench':[],'team':[],'spells':[]}
+    if queue_id!=2400 and is_arena_gameflow(flow):
+        # Arena (any CHERRY queue): no Mayhem import or draft; the panel shows in the match on TAB.
+        return {'state':'arena','phase':'ChampSelect','queue_id':queue_id,
+                'champion_id':None,'bench':[],'team':[],'spells':[]}
     return select_snapshot(session,queue_id)
 
 

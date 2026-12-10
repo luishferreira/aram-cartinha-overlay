@@ -42,6 +42,11 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 [Tasks]
 Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; Flags: unchecked
 
+[InstallDelete]
+; The shipped Arena pack is replaced whole on every update (a build may ship none); the app never
+; writes there: downloaded Arena packs live in the user folder (arena-data-packs).
+Type: filesandordirs; Name: "{app}\data\runtime-arena"
+
 [Files]
 Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
