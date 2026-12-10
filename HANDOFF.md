@@ -6,6 +6,13 @@ Atualizado em 29/11/2026.
 
 Aplicativo privado para o usuário e amigos que jogam League of Legends, focado em ARAM Mayhem. Combina launcher pré-jogo, overlay, leitura automática de cartas, comparação de evidências, recomendações contextuais e importação de caminhos de itens para o Arsenal do cliente.
 
+Dados de Arena publicados (10/12/2026): primeira publicação do canal `arena-data-latest`.
+- Execução 48467206552 do workflow `arena-data-daily.yml`, disparada com `first`. Sucesso em cerca de 15 min, e as três fontes responderam a partir dos runners do GitHub.
+- Pacote `de18da3eac36a461cf000862` (5,8 MB), da run `daily-2026-12-10-036a0fd9c59b`. O download foi verificado com o código do app (stage, activate e open).
+- O data-auditor achou o pacote saudável: contagens e identidades iguais às da `c2f6c398` embutida, sem órfãos nem nulos, e a carta 393 continua juntada.
+- Alerta do auditor: o rótulo de patch da Blitz oscila entre coletas sem mudança de dado (11 campeões voltaram de 16.24 para 16.23 com o mesmo `source_date`). É hipótese de cache ou do endpoint, a confirmar.
+- O app (beta.5/6) troca para esse pacote sozinho, fora da partida. A próxima execução agendada é às 11:00 UTC.
+
 Estado em 10/12/2026: release mais recente **v0.1.0-beta.5**, a primeira com Arena.
 - Commits 9698704 (feature) e c1774d4 (release), com tag no origin. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.5
 - Build limpo na worktree C:/Projects/lol-overlay-beta5 (source_dirty false). Embute o pacote do Mayhem bdc2a7b0 e o pacote de Arena c2f6c398.
