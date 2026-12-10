@@ -40,7 +40,9 @@ Testes (10/12/2026, commit 67e7b29), liberados pelo usuário:
 - Self-test da beta.6 ok (`data/local/launcher-qa/release-beta6-self-test.json`). O pacote de Arena embutido abre verificado.
 - A confirmar: o commit b419752 reescreveu `test_spec_overlay_redesign.py` junto com o código (cobertura fora do cabeçalho); falta uma revisão independente do test-writer.
 
-Release **v0.1.0-beta.7** (10/12/2026): aba Arena no launcher. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.7
+Release **v0.1.0-beta.8** (10/12/2026): colunas da aba Arena ordenáveis pelo cabeçalho, OP.GG primeiro (f3ba3ab, release f21d626, tag no origin). Build limpo na worktree lol-overlay-beta7 (source_dirty false), mesmos pacotes da beta.7; suíte 2009 testes ok (8 pulados); self-test ok (`data/local/launcher-qa/release-beta8-self-test.json`). Recibo em data/local/releases/v0.1.0-beta.8/published.json. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.8
+
+Anterior: release **v0.1.0-beta.7** (10/12/2026): aba Arena no launcher. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.7
 - Commits 395fcae (itens de Arena: pesquisa, pacote e canal), 3c021ba (aba Arena) e 7debdea (versão), com tag no origin.
 - Build limpo na worktree C:/Projects/lol-overlay-beta7 (source_dirty false). Embute o pacote do Mayhem 234417d3 e o de Arena c2f6c398 (esquema 1, sem itens).
 - Suíte completa 1964 ok, 8 pulados (6 de janela, 2 de atalhos ocupados). Self-test ok (`data/local/launcher-qa/release-beta7-self-test.json`). `tools.arena.launcher` está no PYZ.
