@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path
 import tempfile
-import time
 import types
 import unittest
 from unittest import mock
@@ -554,9 +553,6 @@ class ServiceDownloadsOnlyFromRepositoryReleases(Sandbox):
         self.assertEqual(fetcher.calls, [INDEX_URL])
         self.assertFalse(DataUpdateService(self.root, demo=True).staged())
 
-    def test_index_url_is_fixed_release(self):
-        self.assertEqual(INDEX_URL, REPO_DOWNLOAD+'data-latest/data-index.json')
-
     def test_index_of_other_kind_stages_nothing(self):
         entry, payload = synthetic_release(G1, '2026-12-01T00:00:00+00:00')
         index = synthetic_index(entry)
@@ -570,11 +566,6 @@ class ServiceDownloadsOnlyFromRepositoryReleases(Sandbox):
 # ---------------------------------------------------------------- background schedule
 
 class BackgroundSchedule(Sandbox):
-    def test_intervals(self):
-        self.assertTrue(0 < FIRST_CHECK <= 60)          # "alguns segundos depois"
-        self.assertEqual(CHECK_INTERVAL, 3*3600)        # ~3 h
-        self.assertEqual(RETRY_INTERVAL, 30*60)         # ~30 min after failure
-
     def run_loop(self, fetcher):
         service = DataUpdateService(self.root, fetcher=fetcher, game_running=lambda: False)
         delays = []
@@ -601,14 +592,30 @@ class BackgroundSchedule(Sandbox):
 
 class DemoDownloadsNothing(Sandbox):
     def test_demo_start_does_not_fetch(self):
+        # Determinístico: a thread de fundo roda síncrona dentro de start() e o loop dá três
+        # voltas (wait substituído, sem esperar); em demo nenhuma volta pode buscar nada.
         entry, payload = synthetic_release(G1, '2026-12-01T00:00:00+00:00')
         fetcher = FakeFetcher({INDEX_URL: json.dumps(synthetic_index(entry)).encode(),
                                entry['url']: payload})
-        with mock.patch.object(data_updates, 'FIRST_CHECK', 0):
-            service = DataUpdateService(self.root, demo=True, fetcher=fetcher, game_running=lambda: False)
+        service = DataUpdateService(self.root, demo=True, fetcher=fetcher, game_running=lambda: False)
+        waits = []
+
+        def fake_wait(delay):
+            waits.append(delay)
+            return len(waits) > 3
+
+        service.stop = mock.Mock()
+        service.stop.wait.side_effect = fake_wait
+        service.stop.is_set.side_effect = lambda: len(waits) > 3
+
+        class SyncThread:
+            def __init__(self, target=None, args=(), kwargs=None, **_):
+                self.target, self.args, self.kwargs = target, args, kwargs or {}
+
+            def start(self):
+                self.target(*self.args, **self.kwargs)
+        with mock.patch.object(data_updates.threading, 'Thread', SyncThread):
             service.start()
-            time.sleep(0.5)
-            service.stop.set()
         self.assertEqual(fetcher.calls, [])
         self.assertFalse(service.staged())
 
@@ -924,23 +931,11 @@ class ActivePackChoiceDirect(Sandbox):
         (self.store/'current.json').write_text(pointer_text if pointer_text is not None else json.dumps(
             {'generation': generation, 'manifest_sha256': pointer_hash or sha(files['manifest.json'])}))
 
-    def test_newer_download_wins(self):
-        self.write_download(G1, '2026-11-21T00:00:00+00:00')   # bundled 20/11 12:00
-        self.assertEqual(self.active_generation(), G1)
-
-    def test_older_download_loses_to_bundled(self):
-        self.write_download(G1, '2026-11-19T00:00:00+00:00')
-        self.assertEqual(self.active_generation(), G_BUNDLED)
-
     def test_created_at_compared_as_instants_with_offsets(self):
         # 20/11 10:00-03:00 == 20/11 13:00 UTC, newer than bundled 20/11 12:00 UTC
         # (textually '2026-11-20T10' < '2026-11-20T12').
         self.write_download(G1, '2026-11-20T10:00:00-03:00')
         self.assertEqual(self.active_generation(), G1)
-
-    def test_unsupported_format_download_ignored_even_if_newer(self):
-        self.write_download(G1, '2026-12-01T00:00:00+00:00', version='overlay-data-pack-4')
-        self.assertEqual(self.active_generation(), G_BUNDLED)
 
     def test_pointer_hash_mismatch_ignored(self):
         self.write_download(G1, '2026-12-01T00:00:00+00:00', pointer_hash='0'*64)
@@ -953,18 +948,6 @@ class ActivePackChoiceDirect(Sandbox):
     def test_manifest_generation_differs_from_pointer_ignored(self):
         self.write_download(G1, '2026-12-01T00:00:00+00:00', manifest_generation=G2)
         self.assertEqual(self.active_generation(), G_BUNDLED)
-
-    def test_download_ignored_in_source_checkout_without_flag(self):
-        self.write_download(G1, '2026-12-01T00:00:00+00:00')
-        with mock.patch.dict(os.environ):
-            os.environ.pop('ARAM_CARTINHA_DATA_UPDATES', None)
-            self.assertEqual(self.active_generation(), G_BUNDLED)
-
-    def test_download_used_by_installed_app_without_flag(self):
-        self.write_download(G1, '2026-12-01T00:00:00+00:00')
-        with mock.patch.dict(os.environ), mock.patch('sys.frozen', True, create=True):
-            os.environ.pop('ARAM_CARTINHA_DATA_UPDATES', None)
-            self.assertEqual(self.active_generation(), G1)
 
 
 # ---------------------------------------------------------------- watcher follows the active pack

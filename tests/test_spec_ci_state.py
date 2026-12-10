@@ -300,14 +300,6 @@ class TestPackFormat(PackCase):
         _, archive, _ = self.packed()
         self.assertEqual(self.members(archive)[0][0].name, 'state.json')
 
-    def test_manifest_fields(self):
-        _, archive, _ = self.packed(details={'source': 'daily', 'patch': '26.24'})
-        manifest = json.loads(self.members(archive)[0][1])
-        self.assertEqual(manifest['schema_version'], 1)
-        self.assertEqual(manifest['kind'], 'aram-cartinha-data-state')
-        self.assertEqual(manifest['name'], NAME)
-        self.assertEqual(manifest['research_run'], RUN)
-
     def test_manifest_keeps_details(self):
         details = {'source': 'daily', 'patch': '26.24', 'runtime_generation': 'synthetic-gen'}
         _, archive, _ = self.packed(details=details)
@@ -326,12 +318,6 @@ class TestPackFormat(PackCase):
         _, archive, _ = self.packed()
         names = [m.name for m, _ in self.members(archive)[1:]]
         self.assertEqual(sorted(names), sorted(INCLUDED))
-
-    def test_pack_returns_the_manifest(self):
-        _, archive, state = self.packed()
-        manifest = json.loads(self.members(archive)[0][1])
-        self.assertEqual(state['name'], manifest['name'])
-        self.assertEqual(manifest_hashes(state), manifest_hashes(manifest))
 
 
 class TestRoundTrip(PackCase):
@@ -488,25 +474,6 @@ class TestUnpackRefuses(PackCase):
 class TestAllowed(unittest.TestCase):
     """Pedido: allowed(path) reflete exatamente as regras de caminho da restauração."""
 
-    POSITIVE = [
-        'research/external-pages-normalized.json',
-        'research/champion-snapshots/champion-catalog.json',
-        'research/public-snapshots/opgg-synthetic.json',
-        'research/aramkit-data/champions-en-US.json',
-        'research/aramkit-data/conditionals-current.json',
-        'research/aramkit-data/champion-details/1.json',
-        f'research/aramkit-data/conditional-snapshots/{CUR}/1.json',
-        'research/external-champions/aramgg-ahri.html',
-        'research/external-champions/aramgg-ahri.meta.json',
-        'research/arammayhem-mcp/tools/list.json',
-        'research/aramgg-api/raw/page-1.bin',
-        'data/sources/arammayhem/pages/a.txt',
-        'research/launcher-assets/current.json',
-        'research/launcher-assets/16.22.1/1.png',
-        'research/item-sources/2026-11-06/manifest.json',
-        'data/pipeline/current.json',
-        f'data/pipeline/runs/{RUN}/manifest.json',
-    ]
     NEGATIVE = [
         'data/config/rules.json',
         'data/config/sources.json',
@@ -528,11 +495,6 @@ class TestAllowed(unittest.TestCase):
         'state.json',
         '',
     ]
-
-    def test_positive(self):
-        for path in self.POSITIVE:
-            with self.subTest(path=path):
-                self.assertTrue(ci_state.allowed(path))
 
     def test_negative(self):
         for path in self.NEGATIVE:

@@ -195,17 +195,8 @@ class OutranksInvariants(unittest.TestCase):
 
 # --- 3. Tema --------------------------------------------------------------------------------
 
-class ThemeContrastContract(unittest.TestCase):
-    def test_every_text_pair_reaches_4_5(self):
-        self.assertTrue(theme.TEXT_PAIRS)
-        for fg, bg in theme.TEXT_PAIRS:
-            self.assertGreaterEqual(wcag_ratio(fg, bg), 4.5, (fg, bg))
-
-    def test_every_boundary_pair_reaches_3(self):
-        self.assertTrue(theme.BOUNDARY_PAIRS)
-        for fg, bg in theme.BOUNDARY_PAIRS:
-            self.assertGreaterEqual(wcag_ratio(fg, bg), 3.0, (fg, bg))
-
+# O contrato de contraste de TEXT_PAIRS/BOUNDARY_PAIRS (mesmo tools/ui/theme.py) fica numa só
+# cópia: tests/test_spec_overlay_redesign.py, ThemeContrastPairs.
 
 class TierColourRule(unittest.TestCase):
     def test_five_tiers_have_distinct_colours(self):
@@ -243,12 +234,23 @@ class TierColourRule(unittest.TestCase):
 
 @unittest.skipUnless(LOCAL_DATA, 'dados locais ausentes')
 class LauncherCase(unittest.TestCase):
-    """Mesmo padrão de tests/test_launcher_ui.py: Tk oculto, Launcher(..., demo=True)."""
+    """Mesmo padrão de tests/test_launcher_ui.py: Tk oculto, Launcher(..., demo=True).
+    Um Tk por classe; Launcher novo por teste, e o tearDown cancela os `after` e destrói
+    as janelas do teste para nada vazar para o seguinte."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tk.Tk()
+        cls.root.withdraw()
+
+        def destroy():
+            cls.root.destroy()
+            cls.root = None
+            gc.collect()
+        cls.addClassCleanup(destroy)
 
     def setUp(self):
         from tools.launcher.window import Launcher
-        self.root = tk.Tk()
-        self.root.withdraw()
         self.stop = threading.Event()
         self.app = Launcher(self.root, self.stop, lambda: None, demo=True)
         self.app.window.withdraw()
@@ -260,9 +262,9 @@ class LauncherCase(unittest.TestCase):
         self.stop.set()
         for callback in self.root.tk.splitlist(self.root.tk.call('after', 'info')):
             self.root.tk.call('after', 'cancel', callback)
-        self.root.destroy()
+        for child in self.root.winfo_children():
+            child.destroy()
         self.app = None
-        self.root = None
         gc.collect()
 
     # helpers
@@ -466,14 +468,10 @@ class TierColourIsConsistentAcrossSurfaces(LauncherCase):
 # --- 4. Selo de importação ------------------------------------------------------------------
 
 class ImportBadge(LauncherCase):
-    def test_confirmed_import_names_the_current_champion(self):
+    def test_confirmed_import_is_visible_and_reads_ready_for_the_current_champion(self):
         # Demo: seleção com o campeão 103 e importação confirmada para ele.
         name = self.app.data.champion(103)['name']
         self.assertTrue(self.app.import_badge.winfo_manager())
-        self.assertIn(name, self.app.import_badge.cget('text'))
-
-    def test_confirmed_import_text_reads_ready_for_that_champion(self):
-        name = self.app.data.champion(103)['name']
         self.assertEqual(self.app.import_badge.cget('text'), f'Arsenais de {name} prontos')
 
     def test_import_for_another_champion_is_not_shown_as_ready(self):
@@ -534,6 +532,14 @@ class ImportStatusTexts(unittest.TestCase):
         ready = self.title({'state': 'imported', 'champion_id': 103, 'generation': 'gen-synthetic', 'owner_pid': 42})
         old = self.title({'state': 'imported', 'champion_id': 103, 'generation': 'old-synthetic', 'owner_pid': 42})
         self.assertNotEqual(old, ready)
+
+    def test_success_for_another_champion_is_not_ready(self):
+        # docs/launcher.md / CLAUDE.md: só o campeão selecionado; sucesso do 103 com o 11 na seleção.
+        status = {'state': 'imported', 'champion_id': 103, 'generation': 'gen-synthetic', 'owner_pid': 42}
+        ready = self.title(status)
+        other = import_status(status, {'state': 'select', 'champion_id': 11}, 'gen-synthetic', 42)[0]
+        self.assertNotEqual(other, ready)
+        self.assertNotIn('pront', other.lower())
 
 
 # --- 5. Navegação ---------------------------------------------------------------------------
@@ -657,14 +663,17 @@ class SelectShowsBuildPaths(LauncherCase):
         self.assertTrue(self.app.draft_view.winfo_manager())
         self.assertTrue(self.app.draft_paths.winfo_manager())
         self.assertIs(self.app.draft_paths.winfo_toplevel(), self.app.window)
-        text = self.app.draft_paths.cget('text')
-        for path in self.app.data.champion(103)['paths']:
+        # BuildCard lista os caminhos como chips e expõe os nomes em `.summary`.
+        text = self.app.draft_paths.summary
+        paths = self.app.data.champion(103)['paths']
+        self.assertTrue(paths)
+        for path in paths:
             self.assertIn(path, text)
 
     def test_paths_follow_the_champion_in_focus(self):
         self.app.choose_portrait(11)
         self.root.update_idletasks()
-        text = self.app.draft_paths.cget('text')
+        text = self.app.draft_paths.summary
         paths = self.app.data.champion(11)['paths']
         self.assertTrue(paths)
         for path in paths:

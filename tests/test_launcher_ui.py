@@ -8,8 +8,16 @@ from tools.launcher.window import Launcher
 
 
 class LauncherWindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # One hidden Tk per class; a fresh Launcher (its own Toplevel) per test.
+        cls.root=tk.Tk();cls.root.withdraw()
+        def destroy():
+            cls.root.destroy();cls.root=None;gc.collect()
+        cls.addClassCleanup(destroy)
+
     def setUp(self):
-        self.root=tk.Tk();self.root.withdraw();self.stop=threading.Event()
+        self.stop=threading.Event()
         self.app=Launcher(self.root,self.stop,lambda:None,demo=True)
         self.app.tick();self.root.update()
 
@@ -17,9 +25,9 @@ class LauncherWindowTests(unittest.TestCase):
         self.stop.set()
         for callback in self.root.tk.splitlist(self.root.tk.call('after','info')):
             self.root.tk.call('after','cancel',callback)
-        self.root.destroy()
+        for child in self.root.winfo_children():child.destroy()
         # Tcl objects must be finalized here, before another test's worker triggers GC.
-        self.app=None;self.root=None
+        self.app=None
         gc.collect()
 
     def test_browsing_a_bench_champion_does_not_change_the_actual_selection(self):
@@ -92,7 +100,7 @@ class LauncherWindowTests(unittest.TestCase):
     def test_build_paths_and_controls_fit_the_minimum_window_size(self):
         self.app.window.geometry('1000x680');self.root.update_idletasks()
         paths=self.app.paths
-        self.assertTrue(paths.cget('text'))
+        self.assertTrue(paths.summary)
         focus=self.app.draft_spells[-1][-1]
         self.assertLessEqual(focus.winfo_rooty()+focus.winfo_height(),
                              self.app.select_page.winfo_rooty()+self.app.select_page.winfo_height())

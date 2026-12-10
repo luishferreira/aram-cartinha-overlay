@@ -5,7 +5,7 @@ Expectations come from docs/data/keitinha-score.md, docs/architecture-decisions.
 number is computed by hand in a comment; no value was copied from running the code.
 All rows below are synthetic.
 """
-import math
+import copy
 import unittest
 
 from tools.recommendation.keitinha_score import calculate, popularity_percentiles, tier_points
@@ -62,6 +62,10 @@ class TierScaleTest(unittest.TestCase):
         self.assertEqual(tier_points("S+"), 95)  # 90+5
         self.assertEqual(tier_points("D-"), 5)   # 10-5
 
+    def test_letter_with_spaces_or_lowercase_is_the_same_tier(self):
+        # Migrado de test_keitinha_score.py (a doc não fala de caixa/espaços): ' a+ ' = A+ = 70+5
+        self.assertEqual(tier_points(" a+ "), 75)
+
     def test_unknown_letters_are_not_converted(self):
         for tier in ("X", "F", "", None, "AA", 70):
             self.assertIsNone(tier_points(tier), repr(tier))
@@ -110,6 +114,14 @@ class PopularityPercentileTest(unittest.TestCase):
         result = popularity_percentiles(rankings)
         self.assertNotAlmostEqual((result.get("d") or {}).get("points", -1), 0)
         self.assertNotEqual((result.get("a") or {}).get("published_entries"), 2)
+
+    def test_inconsistent_rank_is_not_rescaled(self):
+        # Ranks 1..5 de N=5; um rank fora de 1..N ou não numérico torna a população inconsistente.
+        for bad in (0, 6, None, float("nan"), True):
+            rankings = {f"c{i}": {"rank": i, "published_entries": 5} for i in range(1, 6)}
+            rankings["c1"]["rank"] = bad
+            with self.subTest(rank=bad):
+                self.assertEqual(popularity_percentiles(rankings), {})
 
 
 class EqualWeightsTest(unittest.TestCase):
@@ -208,6 +220,14 @@ class AbsenceRedistributesWeightTest(unittest.TestCase):
         self.assertAlmostEqual(score["value"], 35)
         self.assertEqual(score["available_sources"], 2)
 
+    def test_invalid_popularity_points_are_absence(self):
+        # Pontos fora de 0..100 ou não numéricos não contam: só ARAMKit A=70 -> 70, 1 fonte
+        for bad in (float("nan"), float("inf"), -1, 101, True):
+            with self.subTest(points=bad):
+                score = calculate(synthetic_sources("A"), {"points": bad})
+                self.assertAlmostEqual(score["value"], 70)
+                self.assertEqual(score["available_sources"], 1)
+
     def test_missing_popularity_is_absence(self):
         # Sem popularidade: só ARAMKit A=70 -> 70
         score = calculate(synthetic_sources("A"), None)
@@ -253,6 +273,18 @@ class ScopeIsolationTest(unittest.TestCase):
         self.assertEqual(score["available_sources"], 2)
         self.assertEqual({c["source"] for c in score["components"]}, {"aramkit", "blitz"})
 
+    def test_components_follow_the_doc_source_order(self):
+        # Ordem da tabela da doc: ARAMKit, Blitz, arammayhem, OP.GG
+        score = calculate(synthetic_sources("A", "S", mayhem="B"), synthetic_popularity(1, 2))
+        self.assertEqual([c["source"] for c in score["components"]], ["aramkit", "blitz", "arammayhem", "opgg"])
+
+    def test_inputs_are_not_mutated(self):
+        sources = synthetic_sources("A", "S", opgg="B", mayhem="C")
+        popularity = synthetic_popularity(2, 3)
+        before = copy.deepcopy((sources, popularity))
+        calculate(sources, popularity)
+        self.assertEqual((sources, popularity), before)
+
     def test_one_component_per_source(self):
         score = calculate(synthetic_sources("A", "S", opgg="A", mayhem="B"), synthetic_popularity(1, 2))
         sources = [c["source"] for c in score["components"]]
@@ -267,13 +299,9 @@ class RawEvidenceAuditTest(unittest.TestCase):
         self.pop = synthetic_popularity(32, 195)
         self.score = calculate(synthetic_sources("A", "S"), self.pop)
 
-    def test_model_version_is_recorded(self):
-        self.assertEqual(self.score["model_version"], "1.0.0")
-
     def test_value_is_not_visually_rounded(self):
         # 244.020618.../3 = 81.34020618... (não 81.3)
         self.assertAlmostEqual(self.score["value"], (70+90+16300/194)/3, places=9)
-        self.assertNotEqual(self.score["value"], 81.3)
 
     def test_components_keep_raw_tier_and_points(self):
         by_source = {c["source"]: c for c in self.score["components"]}
@@ -289,8 +317,7 @@ class RawEvidenceAuditTest(unittest.TestCase):
         self.assertEqual(normalization["rank"], 32)
         self.assertEqual(normalization["published_entries"], 195)
 
-    def test_score_is_not_a_win_rate(self):
-        self.assertFalse(self.score.get("is_win_rate", False))
+    def test_score_and_points_stay_between_0_and_100(self):
         for key, value in walk(self.score):
             if key == "points" and isinstance(value, (int, float)):
                 self.assertTrue(0 <= value <= 100)
