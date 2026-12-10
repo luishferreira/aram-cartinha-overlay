@@ -6,6 +6,13 @@ Atualizado em 29/11/2026.
 
 Aplicativo privado para o usuário e amigos que jogam League of Legends, focado em ARAM Mayhem. Combina launcher pré-jogo, overlay, leitura automática de cartas, comparação de evidências, recomendações contextuais e importação de caminhos de itens para o Arsenal do cliente.
 
+Testes (10/12/2026, commit 67e7b29), liberados pelo usuário:
+- Suíte completa: 1631 testes, todos ok depois da correção do `tree_snapshot` (o tamanho de pasta no NTFS oscila); 8 pulados.
+  - 6 de janela só rodam com `ARAM_CARTINHA_GUI_TESTS=1`; com a variável, passaram.
+  - 2 de atalhos (`test_overlay_hotkeys`) ficaram sem validar, porque o app instalado segurava Ctrl+F8/F9.
+- Self-test da beta.6 ok (`data/local/launcher-qa/release-beta6-self-test.json`). O pacote de Arena embutido abre verificado.
+- A confirmar: o commit b419752 reescreveu `test_spec_overlay_redesign.py` junto com o código (cobertura fora do cabeçalho); falta uma revisão independente do test-writer.
+
 Dados de Arena publicados (10/12/2026): primeira publicação do canal `arena-data-latest`.
 - Execução 48467206552 do workflow `arena-data-daily.yml`, disparada com `first`. Sucesso em cerca de 15 min, e as três fontes responderam a partir dos runners do GitHub.
 - Pacote `de18da3eac36a461cf000862` (5,8 MB), da run `daily-2026-12-10-036a0fd9c59b`. O download foi verificado com o código do app (stage, activate e open).

@@ -714,11 +714,23 @@ class Activation(ArenaCase):
 # --- Isolamento ---------------------------------------------------------------------------
 
 def tree_snapshot(path):
+    """Lista (caminho relativo, tipo, tamanho, mtime_ns) de tudo sob `path`.
+
+    Pastas entram com tamanho None: no NTFS o st_size de pasta muda entre duas
+    leituras sem nenhuma escrita (ex.: 0 -> 163840 com o mesmo mtime). A pasta
+    continua detectada pela presença, pelo mtime e pelas entradas listadas.
+    Arquivos mantêm tamanho e mtime.
+    """
     path = Path(path)
     if not path.exists():
         return None
-    return sorted((str(p.relative_to(path)), p.stat().st_size, p.stat().st_mtime_ns)
-                  for p in path.rglob('*'))
+    entries = []
+    for p in path.rglob('*'):
+        st = p.stat()
+        is_dir = p.is_dir()
+        entries.append((str(p.relative_to(path)), 'dir' if is_dir else 'file',
+                        None if is_dir else st.st_size, st.st_mtime_ns))
+    return sorted(entries)
 
 
 class WritesStayInsideGivenRoots(ArenaCase):
