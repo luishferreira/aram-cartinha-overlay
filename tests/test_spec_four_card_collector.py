@@ -119,7 +119,7 @@ class CollectorCase(unittest.TestCase):
         """Layout que a sonda confere primeiro (doc: 'O layout visto na partida é conferido primeiro')."""
         seen = []
 
-        def fake_panel_layout(image, origin=None, prefer="three"):
+        def fake_panel_layout(image, origin=None, prefer="three", arena=False):
             seen.append(prefer)
             return "absent", None
         self.app.host.foreground_game.return_value = SYNTHETIC_GAME
@@ -189,7 +189,7 @@ class LayoutIsRememberedPerMatchSpec(CollectorCase):
         self.app.host.foreground_game.return_value = SYNTHETIC_OTHER_GAME
         seen = []
 
-        def fake_panel_layout(image, origin=None, prefer="three"):
+        def fake_panel_layout(image, origin=None, prefer="three", arena=False):
             seen.append(prefer)
             return "absent", None
         stop = threading.Event()
