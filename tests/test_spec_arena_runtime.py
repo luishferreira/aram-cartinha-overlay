@@ -197,13 +197,18 @@ class BuildRefusals(RuntimeCase):
         self.assertEqual([], self.runtime_entries())
 
     def test_research_run_of_another_schema_is_refused(self):
-        # run coerente consigo mesma, mas gravada com esquema 3
-        with mock.patch.object(pipeline, 'SCHEMA_VERSION', 3):
-            research = self.build()
-        self.assertEqual(3, research['schema_version'])
-        with self.assertRaises(Exception):
-            self.pack(research['run_id'])
-        self.assertEqual([], self.runtime_entries())
+        # run coerente consigo mesma, mas gravada com um esquema que o runtime não conhece.
+        # design.md "Builds de Arena": o runtime aceita pesquisa de esquema 2 ou 3; 3 deixou de
+        # ser "outro esquema" (10/12/2026). Abaixo (1) e acima (4, 99) continuam recusados.
+        for schema in (1, 4, 99):
+            with self.subTest(schema=schema):
+                self.pipeline_root = self.tmp / f'pipeline-schema-{schema}'
+                with mock.patch.object(pipeline, 'SCHEMA_VERSION', schema):
+                    research = self.build()
+                self.assertEqual(schema, research['schema_version'])
+                with self.assertRaises(Exception):
+                    self.pack(research['run_id'])
+                self.assertEqual([], self.runtime_entries())
 
     def test_existing_generation_is_refused_and_kept(self):
         self.research()

@@ -7,6 +7,10 @@ are built next to the active ones and published straight from their folders.
 
 Stops without publishing when a source did not complete or the research run has an error
 check (unknown stays unknown: no partial pack is shipped as if it were complete).
+
+Each research run gives two packs, published together: schema 1 (cards, for apps released
+before items) and schema 2 (cards + items). A research run without item tables gives only the
+schema 1 pack.
 """
 import argparse
 from datetime import datetime, timezone
@@ -19,6 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.arena import acquire, pipeline, publish, runtime  # noqa: E402
+from tools.arena.runtime_reader import SCHEMA_VERSIONS  # noqa: E402
 
 RECORD = ROOT / 'data' / 'local' / 'arena-daily'
 
@@ -58,13 +63,15 @@ def run(round_name=None, publish_pack=False, first=False, steps=None, record_fol
             record['stopped'] = 'research run has error checks'
             return record
         record['stage'] = 'runtime'
-        generation = steps['runtime'](research['run_id'])
-        record['generation'] = generation['generation']
+        schemas = SCHEMA_VERSIONS if research.get('schema_version', 0) >= runtime.ITEM_RESEARCH_SCHEMA else (1,)
+        generations = [steps['runtime'](research['run_id'], schema=s)['generation'] for s in schemas]
+        record['generations'] = generations
+        record['generation'] = generations[-1]
         if build_only:
             record.update(stage='built', ok=True)
             return record
         record['stage'] = 'publish'
-        report = steps['publish'](generation['generation'], publish=publish_pack, first=first)
+        report = steps['publish'](generations, publish=publish_pack, first=first)
         record['checks'] = report['checks']
         record['unchanged'] = report.get('unchanged', False)
         record['published'] = report['published']
@@ -91,7 +98,7 @@ def resume(publish_pack=False, first=False, publish_step=None, record_folder=REC
         return record
     record.update(stage='publish', ok=False)
     try:
-        report = publish_step(record['generation'], publish=publish_pack, first=first)
+        report = publish_step(record.get('generations') or record['generation'], publish=publish_pack, first=first)
         record.update(checks=report['checks'], unchanged=report.get('unchanged', False),
                       published=report['published'], ok=report['ok'])
         if not report['ok']:
@@ -118,7 +125,7 @@ def main(argv=None):
     else:
         record = run(args.round, args.publish, args.first, build_only=args.build_only)
     print(json.dumps({k: record.get(k) for k in ('round', 'stage', 'ok', 'published', 'unchanged',
-                                                 'generation', 'stopped')}, ensure_ascii=False))
+                                                 'generations', 'stopped')}, ensure_ascii=False))
     return 0 if record['ok'] else 1
 
 

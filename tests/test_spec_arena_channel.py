@@ -106,7 +106,8 @@ class Pack:
         self.zip = make_zip([('manifest.json', self.manifest_bytes), (DATABASE, self.db_bytes)])
 
     def entry(self, **change):
-        value = {'generation': self.generation, 'runtime_schema': SCHEMA_VERSION,
+        # esquema do índice = esquema do pacote (design.md "Canal e publicação")
+        value = {'generation': self.generation, 'runtime_schema': json.loads(self.manifest_bytes)['schema_version'],
                  'created_at': self.created_at, 'url': channel.asset_url(self.generation),
                  'sha256': sha(self.zip), 'bytes': len(self.zip), 'manifest_sha256': self.manifest_sha256}
         value.update(change)
@@ -139,7 +140,10 @@ def _build_pack(base, name, built_at, games):
                                   aliases_path=base / 'synthetic-no-aliases.json')
     if not research['ok']:
         raise AssertionError(f'rodada sintética deveria ser limpa: {research["checks"]}')
-    manifest = runtime.build(research['run_id'], pipeline_root=base / 'pipeline', runtime_root=base / 'runtime')
+    # Estes testes são do canal de cartas: pacote de esquema 1, explícito (o padrão agora é 2,
+    # que exige itens; os pacotes com itens ficam em tests/test_spec_arena_items_pack.py).
+    manifest = runtime.build(research['run_id'], pipeline_root=base / 'pipeline', runtime_root=base / 'runtime',
+                             schema=1)
     return Pack(base / 'runtime' / 'runs' / manifest['generation'], manifest)
 
 
@@ -210,7 +214,10 @@ def synthetic_entry(i, created_at, **change):
     return value
 
 
-ACTIVE = {'generation': fake_gen(999), 'research_built_at': '2026-12-02T12:00:00+00:00'}
+# Ativo do mesmo esquema das entradas: na mesma data, esquema 2 é "mais novo" que esquema 1
+# (channel.rank), então a comparação só de data precisa de esquemas iguais.
+ACTIVE = {'generation': fake_gen(999), 'research_built_at': '2026-12-02T12:00:00+00:00',
+          'schema_version': SCHEMA_VERSION}
 OLDER_VALID = synthetic_entry(1, '2026-12-03T00:00:00+00:00')   # válido, mais novo que o ativo
 
 
@@ -985,7 +992,9 @@ class PruneRemovesOnlyArenaPacksOutsideRetention(unittest.TestCase):
 # =========================================================================================
 
 class FakeSteps:
-    def __init__(self, statuses=None, research_ok=True, fail=None):
+    def __init__(self, statuses=None, research_ok=True, fail=None, research_schema=2):
+        # research_schema 2 = pesquisa sem itens -> só o pacote de esquema 1 (design.md "Job diário")
+        self.research_schema = research_schema
         self.statuses = statuses or {}
         self.research_ok = research_ok
         self.fail = fail
@@ -1002,11 +1011,13 @@ class FakeSteps:
 
     def research(self, round_name):
         self._maybe_fail('research')
-        return {'run_id': 'synthetic-run', 'ok': self.research_ok, 'checks': []}
+        return {'run_id': 'synthetic-run', 'ok': self.research_ok, 'checks': [],
+                'schema_version': self.research_schema}
 
-    def runtime(self, run_id):
+    def runtime(self, run_id, schema):
         self._maybe_fail('runtime')
-        return {'generation': fake_gen(77)}
+        self.runtime_schemas = getattr(self, 'runtime_schemas', []) + [schema]
+        return {'generation': fake_gen(70 + schema)}
 
     def publish(self, generation, publish=False, first=False):
         self._maybe_fail('publish')
@@ -1076,7 +1087,9 @@ class DailyResume(DailyCase):
         steps = FakeSteps()
         record = daily.resume(publish_pack=True, publish_step=steps.publish, record_folder=self.record)
         self.assertEqual(['publish'], steps.called)
-        self.assertEqual(fake_gen(77), steps.published_args[0])
+        # publish aceita uma geração ou uma lista; pesquisa sem itens -> só o esquema 1
+        published = steps.published_args[0]
+        self.assertEqual([fake_gen(71)], published if isinstance(published, list) else [published])
         self.assertTrue(record['published'])
 
     def test_resume_after_stopped_run_does_not_publish(self):
@@ -1142,7 +1155,8 @@ class DailyActivatesNothing(ChannelCase):
         active = pipeline.build('synthetic-daily-active', intake_root=intake, pipeline_root=pipeline_root,
                                 aliases_path=aliases)
         pipeline.activate(active['run_id'], pipeline_root=pipeline_root)
-        generation = runtime.build(active['run_id'], pipeline_root=pipeline_root, runtime_root=runtime_root)
+        generation = runtime.build(active['run_id'], pipeline_root=pipeline_root, runtime_root=runtime_root,
+                                   schema=1)
         runtime.activate(generation['generation'], runtime_root=runtime_root, pipeline_root=pipeline_root)
         pointers = {p: p.read_bytes() for p in (pipeline_root / 'current.json', runtime_root / 'current.json')}
 
@@ -1153,8 +1167,8 @@ class DailyActivatesNothing(ChannelCase):
         steps = {'acquire': fake.acquire,
                  'research': lambda name: pipeline.build(name, intake_root=intake, pipeline_root=pipeline_root,
                                                          aliases_path=aliases),
-                 'runtime': lambda run_id: runtime.build(run_id, pipeline_root=pipeline_root,
-                                                         runtime_root=runtime_root),
+                 'runtime': lambda run_id, schema: runtime.build(run_id, pipeline_root=pipeline_root,
+                                                                 runtime_root=runtime_root, schema=schema),
                  'publish': fake.publish}
         guard = mock.Mock(side_effect=AssertionError('o job não pode ativar nada'))
         with mock.patch('tools.arena.pipeline.activate', guard), mock.patch('tools.arena.runtime.activate', guard):

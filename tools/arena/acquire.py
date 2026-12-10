@@ -155,7 +155,11 @@ class Tally:
 
 
 def opgg_catalog(fetch, report):
-    """Catalog (en_US/pt_BR), Arena versions and list. Returns (version, catalog, with_games)."""
+    """Catalogs of champions, augments and items (en_US/pt_BR), Arena versions and list.
+
+    Returns (version, catalog, with_games). The item catalog gives names only; item groups
+    come from what the sources publish (docs/arena/design.md, "Builds de Arena").
+    """
     catalog = {}
     for locale in ('en_US', 'pt_BR'):
         payload, _ = fetch.get(f'{OPGG}/meta/champions?hl={locale}', f'opgg/meta-champions-{locale}.json')
@@ -163,6 +167,14 @@ def opgg_catalog(fetch, report):
             catalog = {int(c['id']): {'id': int(c['id']), 'key': c['key'], 'name': c['name']}
                        for c in json.loads(payload)['data']}
         fetch.get(f'{OPGG}/meta/augments?hl={locale}', f'opgg/meta-augments-{locale}.json')
+        try:
+            # Item names only: a failure leaves the round without items, never without cards.
+            # A block (401/403/429) still stops the whole source.
+            fetch.get(f'{OPGG}/meta/items?hl={locale}', f'opgg/meta-items-{locale}.json')
+        except SourceBlocked:
+            raise
+        except Exception as error:
+            report['opgg'].setdefault('item_catalog_errors', []).append(f'{locale}: {str(error)[:200]}')
     if not catalog:
         raise ValueError('OP.GG champion catalog is empty')
     payload, _ = fetch.get(f'{OPGG}/global/champions/arena/versions', 'opgg/arena-versions.json')

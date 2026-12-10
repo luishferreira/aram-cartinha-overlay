@@ -92,6 +92,8 @@ class SyntheticWeb:
                                             for c in self.champions]}).encode()
             if path.endswith('/meta/augments'):
                 return json.dumps({'data': [{'id': 1, 'name': 'Synthetic augment'}]}).encode()
+            if path.endswith('/meta/items'):   # design.md "Builds de Arena": catálogo de itens en_US/pt_BR
+                return json.dumps({'data': [{'id': 223089, 'name': 'Synthetic item'}]}).encode()
             if path.endswith('/champions/arena/versions'):
                 return json.dumps({'data': ['16.23', '16.22']}).encode()
             if path.endswith('/champions/arena'):

@@ -23,7 +23,7 @@ import sys
 import threading
 import zipfile
 
-from .runtime_reader import DATABASE, GENERATION, SCHEMA_VERSION, file_digest, load_generation, pointed_generation
+from .runtime_reader import DATABASE, GENERATION, SCHEMA_VERSIONS, file_digest, load_generation, pointed_generation
 
 TAG = 'arena-data-latest'
 INDEX_NAME = 'arena-data-index.json'
@@ -63,6 +63,33 @@ def created(manifest):
 
 
 OLDEST = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def rank(manifest_or_entry, schema=None):
+    """Which pack is newer: research date first, then the richer schema of the same research.
+
+    The same research is published as schema 1 (cards) and schema 2 (cards + items); this app
+    reads both and prefers 2. Unknown date is oldest; unknown schema counts as 1.
+    """
+    value = manifest_or_entry or {}
+    date = value.get('created_at') if 'created_at' in value else created(value)
+    found = schema if schema is not None else value.get('runtime_schema', value.get('schema_version'))
+    return moment(date), found if isinstance(found, int) and not isinstance(found, bool) else 1
+
+
+def replaces(candidate, current, candidate_schema=None, current_schema=None):
+    """Whether `candidate` should replace `current` in this app.
+
+    Newer by `rank`, except that a pack with items is never replaced by one without them (user
+    decision, 10/12/2026): if items break for a day, the app keeps its builds and its older cards
+    until a pack with items returns. `current` None means nothing is active.
+    """
+    if current is None:
+        return True
+    new, old = rank(candidate, candidate_schema), rank(current, current_schema)
+    if old[1] >= 2 and new[1] < 2:
+        return False
+    return new > old
 
 
 def moment(text):
@@ -105,16 +132,15 @@ def extract(payload, folder):
 # --- index --------------------------------------------------------------------------------
 
 def select_pack(index, active_manifest=None, rejected=()):
-    """Newest compatible pack strictly newer than the active one, or None."""
+    """Newest compatible pack strictly newer than the active one (by `rank`), or None."""
     if not isinstance(index, dict) or index.get('schema_version') != 1 or index.get('kind') != INDEX_KIND:
         raise ValueError('Unsupported Arena data index')
-    current = moment(created(active_manifest))
     active_generation = (active_manifest or {}).get('generation')
     candidates = []
     for entry in index.get('packs', []):
         try:
             generation = entry['generation']
-            if entry['runtime_schema'] != SCHEMA_VERSION or not GENERATION.fullmatch(generation):
+            if entry['runtime_schema'] not in SCHEMA_VERSIONS or not GENERATION.fullmatch(generation):
                 continue
             if generation == active_generation or generation in rejected:
                 continue
@@ -122,12 +148,13 @@ def select_pack(index, active_manifest=None, rejected=()):
                 continue
             if entry['url'] != asset_url(generation):
                 continue
-            if not 0 < int(entry['bytes']) <= PACK_LIMIT or moment(entry['created_at']) <= current:
+            if (not 0 < int(entry['bytes']) <= PACK_LIMIT or moment(entry['created_at']) == OLDEST
+                    or (active_manifest and not replaces(entry, active_manifest))):
                 continue
         except (KeyError, TypeError, ValueError):
             continue
         candidates.append(entry)
-    return max(candidates, key=lambda e: moment(e['created_at'])) if candidates else None
+    return max(candidates, key=rank) if candidates else None
 
 
 # --- store --------------------------------------------------------------------------------
@@ -153,7 +180,8 @@ def stage(entry, store, fetcher):
         extract(payload, temporary)
         # load_generation checks the folder name; verify under the final name's rules first.
         manifest = json.loads((temporary / 'manifest.json').read_text('utf-8'))
-        if manifest.get('generation') != generation or created(manifest) != str(entry['created_at']):
+        if (manifest.get('generation') != generation or created(manifest) != str(entry['created_at'])
+                or manifest.get('schema_version') != entry['runtime_schema']):
             raise ValueError('Arena data pack does not match the index')
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)
@@ -280,7 +308,10 @@ def active_root(checkout_root, user_root=None):
     """The folder ArenaRuntime.open should read: the newer valid pack, or the checkout folder."""
     checkout = valid_root(checkout_root)
     downloaded = valid_root(store_root(user_root)) if downloads_enabled() else None
-    if downloaded and (checkout is None or moment(created(downloaded[1])) > moment(created(checkout[1]))):
+    # Neither side is "active" here: a pack with items wins over one without, whichever is newer;
+    # otherwise the newer by rank, and on a tie the shipped one.
+    if downloaded and (checkout is None or replaces(downloaded[1], checkout[1])
+                       or (rank(downloaded[1])[1] >= 2 > rank(checkout[1])[1])):
         return downloaded[0]
     return Path(checkout_root)
 

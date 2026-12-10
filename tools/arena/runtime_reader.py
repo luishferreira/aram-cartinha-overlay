@@ -5,6 +5,9 @@ collectors. A pack that is missing, unsupported or does not match its pointer/ma
 refused by `load_generation`; `ArenaRuntime.open` turns that into "no Arena data" instead of an
 exception. A card a source does not list for a champion has no entry for that source:
 undefined, never zero and never a veto (OP.GG publishes only its top 15 per rarity).
+
+Pack schemas: 1 has cards only; 2 adds the items (builds) each source publishes, in the
+source's own lists and order. This reader opens both; with schema 1 there are no items.
 """
 import hashlib
 import json
@@ -13,7 +16,8 @@ import sqlite3
 from pathlib import Path
 
 KIND = 'arena-runtime-data'
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2            # the newest pack this app reads (cards + items)
+SCHEMA_VERSIONS = (1, 2)      # 1: cards only, still published for apps before items
 DATABASE = 'arena-runtime.sqlite'
 GENERATION = re.compile(r'[0-9a-f]{24}')
 IDENTITY_FIELDS = ('schema_version', 'research_run', 'research_database_sha256', 'code')
@@ -46,7 +50,7 @@ def load_generation(directory, expected_manifest_sha256=None, verify_database=Tr
     if expected_manifest_sha256 is not None and file_digest(manifest_path) != expected_manifest_sha256:
         raise ValueError('Arena runtime manifest differs from its pointer')
     manifest = json.loads(manifest_path.read_text('utf-8'))
-    if manifest.get('kind') != KIND or manifest.get('schema_version') != SCHEMA_VERSION:
+    if manifest.get('kind') != KIND or manifest.get('schema_version') not in SCHEMA_VERSIONS:
         raise ValueError('Unsupported Arena runtime pack')
     generation = manifest.get('generation')
     if not isinstance(generation, str) or not GENERATION.fullmatch(generation) or generation != directory.name:
@@ -185,4 +189,51 @@ class ArenaRuntime:
                 'JOIN sources s ON s.source_key = m.source_key JOIN scopes k ON k.scope_key = v.scope_key '
                 f'WHERE v.champion_key = ? AND g.augment_id IN ({marks})', [key, *names]):
             out[gid]['sources'].setdefault(source, {})[metric] = self._entry(value, unit, patch, scope, details)
+        return out
+
+    # --- items (schema 2) -------------------------------------------------------------------
+
+    @property
+    def has_items(self):
+        """Whether this pack carries items at all (schema 2); schema 1 packs show "no builds"."""
+        return self.manifest.get('schema_version', 1) >= 2
+
+    def champion_items(self, champion, source):
+        """The item lists one source publishes for the champion, in the source's order.
+
+        [{'list', 'position', 'items': [{'game_id', 'item_id', 'name_en', 'name_pt', 'group'}],
+          'metrics': {metric: entry}, 'lists': {list sizes, original labels, note}}]. `lists` comes
+        from the source's item scope. An item a source does not list is absent (not listed),
+        never zero. Empty when the pack has no items or the source does not cover the champion.
+        """
+        key = self._champion_key(champion)
+        if key is None or not self.has_items:
+            return []
+        entries = {}
+        for entry_key, list_name, position, patch, scope, details, lists in self.connection.execute(
+                'SELECT e.entry_key, e.list, e.position, k.patch, k.scope_id, k.details, i.details FROM item_entries e '
+                'JOIN sources s ON s.source_key = e.source_key JOIN scopes k ON k.scope_key = e.scope_key '
+                'LEFT JOIN item_scopes i ON i.scope_key = e.scope_key '
+                'WHERE e.champion_key = ? AND s.source = ? ORDER BY e.list, e.position, e.entry_key', (key, source)):
+            entries[entry_key] = {'list': list_name, 'position': position, 'items': [], 'metrics': {},
+                                  'lists': json.loads(lists) if lists else None,
+                                  '_scope': (patch, scope, details)}
+        if not entries:
+            return []
+        marks = ','.join('?' * len(entries))
+        for entry_key, game, item_id, name_en, name_pt, group in self.connection.execute(
+                'SELECT m.entry_key, i.game_id, i.item_id, i.name_en, i.name_pt, i.item_group FROM item_entry_items m '
+                f'JOIN items i USING (item_key) WHERE m.entry_key IN ({marks}) ORDER BY m.entry_key, m.slot',
+                list(entries)):
+            entries[entry_key]['items'].append({'game_id': game, 'item_id': item_id, 'name_en': name_en,
+                                                'name_pt': name_pt, 'group': group})
+        for entry_key, metric, unit, value in self.connection.execute(
+                'SELECT v.entry_key, m.metric, m.unit, v.value FROM item_values v JOIN metrics m USING (metric_key) '
+                f'WHERE v.entry_key IN ({marks})', list(entries)):
+            patch, scope, details = entries[entry_key]['_scope']
+            entries[entry_key]['metrics'][metric] = self._entry(value, unit, patch, scope, details)
+        out = []
+        for entry in entries.values():
+            entry.pop('_scope')
+            out.append(entry)
         return out

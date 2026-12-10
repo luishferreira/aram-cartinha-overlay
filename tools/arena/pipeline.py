@@ -22,7 +22,7 @@ from .acquire import INTAKE, round_workspace
 
 PIPELINE = ROOT / 'data' / 'arena' / 'pipeline'
 ALIASES = ROOT / 'data' / 'config' / 'arena' / 'identity-aliases.json'
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3   # 3: items (builds) as published; card tables unchanged since 2
 SOURCES = ('opgg', 'blitz', 'arenasweats')
 BOUNDS = {adapters.RATIO: (0.0, 1.0), adapters.PLACE: (1.0, 8.0), adapters.COUNT: (0, None)}
 
@@ -39,6 +39,18 @@ CREATE TABLE augment_stats (source TEXT NOT NULL, champion_id TEXT NOT NULL, aug
 CREATE TABLE identities (source TEXT, kind TEXT, external_id TEXT, external_name TEXT,
                          catalog_name TEXT, canonical_id TEXT, status TEXT,
                          decided_by TEXT, decided_at TEXT, evidence TEXT);
+CREATE TABLE items (item_id TEXT PRIMARY KEY, game_id INTEGER, name_en TEXT, name_pt TEXT,
+                    opgg_group TEXT, arenasweats_group TEXT, item_group TEXT NOT NULL, sources TEXT);
+CREATE TABLE item_scopes (scope_key TEXT PRIMARY KEY REFERENCES scopes, details TEXT NOT NULL);
+CREATE TABLE item_entries (entry_id INTEGER PRIMARY KEY, source TEXT NOT NULL, champion_id TEXT NOT NULL,
+                           list TEXT NOT NULL, position INTEGER, scope_key TEXT NOT NULL REFERENCES scopes);
+CREATE TABLE item_entry_items (entry_id INTEGER NOT NULL REFERENCES item_entries, slot INTEGER NOT NULL,
+                               item_id TEXT NOT NULL REFERENCES items, PRIMARY KEY (entry_id, slot));
+CREATE TABLE item_stats (entry_id INTEGER NOT NULL REFERENCES item_entries, metric TEXT NOT NULL, value,
+                         unit TEXT NOT NULL);
+CREATE INDEX item_entries_lookup ON item_entries (champion_id, source, list);
+CREATE INDEX item_entry_items_lookup ON item_entry_items (item_id);
+CREATE INDEX item_stats_lookup ON item_stats (entry_id);
 CREATE INDEX augment_stats_lookup ON augment_stats (champion_id, augment_id, source);
 CREATE INDEX champion_stats_lookup ON champion_stats (champion_id, source);
 """
@@ -87,15 +99,83 @@ def collect(intake_path, aliases=None):
                     'status': 'not_in_catalog'}
             identities.append(item)
             extra_augments[item['canonical_id']] = item
-    return {'intake': intake, 'champions': champions, 'augments': augments,
+    scopes = {**opgg.scopes, **blitz.scopes, **sweats.scopes}
+    items = collect_items(intake, sweats, identities, scopes)
+    return {'intake': intake, 'champions': champions, 'augments': augments, 'items': items,
             'sources': {'opgg': opgg, 'blitz': blitz, 'arenasweats': sweats},
             'seen': {'opgg': opgg.seen, 'blitz': blitz.seen, 'arenasweats': sweats.seen},
-            'scopes': {**opgg.scopes, **blitz.scopes, **sweats.scopes},
+            'scopes': scopes,
             'stats': opgg.stats + blitz.stats + sweats.stats, 'identities': identities,
             'extra_augments': extra_augments, 'aliases': aliases or {'augments': []},
             'expected': {'opgg_with_games': adapters.opgg_with_games(intake, version),
                          'blitz_with_data': sorted({int(s['champion_id'].rsplit(':', 1)[1]) for s in blitz.stats}),
                          'arenasweats_index': sorted(sweats.index)}}
+
+
+def item_groups(attested):
+    """One group when the sources that publish one agree; otherwise 'conflict' or 'unattested'."""
+    groups = set().union(*attested) if attested else set()
+    return groups.pop() if len(groups) == 1 else ('conflict' if groups else 'unattested')
+
+
+def collect_items(intake, sweats, identities, scopes):
+    """Item rows of the three sources, identities resolved against the OP.GG item catalog.
+
+    Without an item catalog in the round (rounds before 10/12/2026) no item is read: ids
+    without names or identity checks would only add uncertain rows.
+    """
+    catalog = adapters.opgg_item_catalog(intake)
+    if catalog is None:
+        return {'skipped': 'round without opgg/meta-items; items not read'}
+    slugs = {i['external_id']: i['canonical_id'] for i in sweats.identities if i['kind'] == 'champion'}
+    try:
+        sources = {'opgg': adapters.opgg_items(intake), 'blitz': adapters.blitz_items(intake),
+                   'arenasweats': adapters.arenasweats_items(intake, slugs)}
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+        # Items are not used by the cards; a change in an item table must not stop the cards.
+        return {'skipped': f'items not read: {type(error).__name__}: {error}'[:300]}
+    canonical, flagged = {}, set()
+    def flag(source, gid, status, external_name=None):
+        cid = f'item:{source}:{gid}'
+        if (source, gid) not in flagged:
+            flagged.add((source, gid))
+            identities.append({'source': source, 'kind': 'item', 'external_id': str(gid),
+                               'external_name': external_name,
+                               'catalog_name': (catalog.get(gid) or {}).get('name_en'),
+                               'canonical_id': cid, 'status': status})
+        return cid
+    for source, collector in sources.items():
+        names = getattr(collector, 'names', {})
+        for gid in {g for row in collector.rows for g in row['game_ids']} | set(collector.groups):
+            entry = catalog.get(gid)
+            if entry is None:
+                canonical[source, gid] = flag(source, gid, 'not_in_catalog', ', '.join(sorted(names.get(gid, ()))) or None)
+            elif names.get(gid) and not any(adapters.norm(n) == adapters.norm(entry.get('name_en'))
+                                            for n in names[gid]):
+                canonical[source, gid] = flag(source, gid, 'name_mismatch', ', '.join(sorted(names[gid])))
+            else:
+                canonical[source, gid] = adapters.item_id(gid)
+    rows, item_scopes = [], {}
+    for source, collector in sources.items():
+        for row in collector.rows:
+            rows.append({**row, 'items': [canonical[source, g] for g in row['game_ids']]})
+        for key, sizes in collector.list_sizes.items():
+            if key not in scopes:
+                raise ValueError(f'{source}: item lists for unknown scope {key}')
+            item_scopes[key] = {'list_sizes': sizes, 'labels': getattr(collector, 'labels', None),
+                                'note': 'lists as published; absence means not listed, not unused'}
+    table = {}
+    for (source, gid), cid in canonical.items():
+        entry = table.setdefault(cid, {'game_id': gid, 'sources': set(), 'opgg': set(), 'arenasweats': set()})
+        entry['sources'].add(source)
+        if source in ('opgg', 'arenasweats'):
+            entry[source] |= sources[source].groups.get(gid, set())
+    for cid, entry in table.items():
+        names = catalog.get(entry['game_id']) or {} if cid.startswith('item:game:') else {}
+        entry.update(name_en=names.get('name_en'), name_pt=names.get('name_pt'),
+                     group=item_groups([g for g in (entry['opgg'], entry['arenasweats']) if g]))
+    return {'rows': rows, 'table': table, 'scopes': item_scopes,
+            'blitz_item_0_champions': sources['blitz'].empty_item, 'catalog_size': len(catalog)}
 
 
 def checks(data):
@@ -147,6 +227,27 @@ def checks(data):
               if (a['source'], str(a['external_id']), a['external_name']) not in used]
     add('identity_aliases', bool(unused), {'applied': applied, 'unused': unused}, level='warning')
     add('identity', bool(loose), {'unresolved': len(loose), 'items': loose[:20]}, level='warning')
+    items = data.get('items')
+    skipped = items.get('skipped') if items else 'no items'
+    add('items_read', bool(skipped), {'reason': skipped} if skipped else
+        {'catalog_items': items['catalog_size'], 'items': len(items['table'])}, level='warning')
+    if not skipped:
+        results.append({'check': 'blitz_item_0', 'level': 'ok',
+                        'detail': {'champions_with_item_0': items['blitz_item_0_champions'],
+                                   'reason': 'Blitz item 0, probably an empty slot; excluded by decision'}})
+        for source in SOURCES:
+            with_items = {r['champion_id'] for r in items['rows'] if r['source'] == source}
+            missing = sorted(union - with_items)
+            add(f'item_coverage:{source}', bool(missing),
+                {'expected': len(union), 'with_items': len(with_items & union), 'missing': missing[:20]},
+                level='warning')
+        groups = {}
+        for entry in items['table'].values():
+            groups[entry['group']] = groups.get(entry['group'], 0) + 1
+        conflicts = sorted(cid for cid, e in items['table'].items() if e['group'] == 'conflict')
+        add('item_groups', bool(conflicts), {'groups': groups, 'conflicts': conflicts[:20]}, level='warning')
+        bad_items = [r for r in items['rows'] if r['unit'] in BOUNDS and not in_bounds(r['value'], BOUNDS[r['unit']])]
+        add('item_value_bounds', bool(bad_items), {'out_of_bounds': len(bad_items), 'sample': bad_items[:5]})
     patches = {}
     for s in scopes.values():
         bucket = patches.setdefault(s['source'], {})
@@ -202,10 +303,31 @@ def write_database(path, data):
             (i['source'], i['kind'], i['external_id'], i.get('external_name'), i.get('catalog_name'),
              i['canonical_id'], i['status'], i.get('decided_by'), i.get('decided_at'), i.get('evidence'))
             for i in data['identities']])
+        items = data.get('items') or {}
+        if items.get('skipped'):
+            items = {}
+        connection.executemany('INSERT INTO items VALUES (?,?,?,?,?,?,?,?)', [
+            (cid, e['game_id'], e.get('name_en'), e.get('name_pt'), ','.join(sorted(e['opgg'])) or None,
+             ','.join(sorted(e['arenasweats'])) or None, e['group'], ','.join(sorted(e['sources'])))
+            for cid, e in sorted(items.get('table', {}).items())])
+        connection.executemany('INSERT INTO item_scopes VALUES (?,?)',
+                               [(k, dumps(v)) for k, v in sorted(items.get('scopes', {}).items())])
+        entries, members, values = {}, [], []
+        for r in items.get('rows', []):
+            key = (r['source'], r['champion_id'], r['list'], r['position'], tuple(r['items']), r['scope_key'])
+            if key not in entries:
+                entries[key] = len(entries) + 1
+                members.extend((entries[key], slot, item) for slot, item in enumerate(r['items'], 1))
+            values.append((entries[key], r['metric'], r['value'], r['unit']))
+        connection.executemany('INSERT INTO item_entries VALUES (?,?,?,?,?,?)',
+                               [(eid, k[0], k[1], k[2], k[3], k[5]) for k, eid in entries.items()])
+        connection.executemany('INSERT INTO item_entry_items VALUES (?,?,?)', members)
+        connection.executemany('INSERT INTO item_stats VALUES (?,?,?,?)', values)
         connection.commit()
         return {'champions': len(rows), 'augments': connection.execute('SELECT count(*) FROM augments').fetchone()[0],
                 'champion_stats': len(champion_stats), 'augment_stats': len(augment_stats),
-                'scopes': len(data['scopes'])}
+                'scopes': len(data['scopes']), 'items': len(items.get('table', {})),
+                'item_entries': len(entries), 'item_stats': len(values)}
     finally:
         connection.close()
 
@@ -248,7 +370,7 @@ def build(round_name, intake_root=None, pipeline_root=None, aliases_path=None):
                     'counts': counts,
                     'checks': results, 'ok': not any(r['level'] == 'error' for r in results),
                     'database_sha256': file_digest(staging / 'arena.sqlite'),
-                    'note': 'Source metrics as published; no cross-source averaging. Not used by the app yet.'}
+                    'note': 'Source metrics as published; no cross-source averaging. Items not used by the app yet.'}
         atomic_json(staging / 'manifest.json', manifest)
         staging.rename(final)
     except BaseException:
@@ -280,11 +402,12 @@ def verify(run_id=None, pipeline_root=None):
     try:
         if connection.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             problems.append('sqlite integrity_check failed')
-        for table, key in (('champion_stats', 'champion_stats'), ('augment_stats', 'augment_stats')):
+        tables = ('champion_stats', 'augment_stats') + (('item_stats',) if manifest.get('schema_version', 0) >= 3 else ())
+        for table in tables:
             count = connection.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
-            if count != manifest['counts'][key]:
-                problems.append(f'{table}: {count} rows, manifest says {manifest["counts"][key]}')
-        for table in ('champion_stats', 'augment_stats'):
+            if count != manifest['counts'][table]:
+                problems.append(f'{table}: {count} rows, manifest says {manifest["counts"][table]}')
+        for table in ('champion_stats', 'augment_stats'):   # item entries are checked below
             orphan = connection.execute(f'SELECT count(*) FROM {table} WHERE scope_key NOT IN '
                                         '(SELECT scope_key FROM scopes)').fetchone()[0]
             if orphan:
@@ -295,6 +418,30 @@ def verify(run_id=None, pipeline_root=None):
             "(SELECT canonical_id FROM identities WHERE kind = 'champion')").fetchone()[0]
         unknown_augments = connection.execute('SELECT count(DISTINCT augment_id) FROM augment_stats '
             'WHERE augment_id NOT IN (SELECT augment_id FROM augments)').fetchone()[0]
+        if 'item_stats' in tables:
+            for table in ('items', 'item_entries'):
+                count = connection.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                if count != manifest['counts'][table]:
+                    problems.append(f'{table}: {count} rows, manifest says {manifest["counts"][table]}')
+            checks_sql = {
+                'item ids missing from the items table':
+                    'SELECT count(DISTINCT item_id) FROM item_entry_items WHERE item_id NOT IN (SELECT item_id FROM items)',
+                'item entries without scope':
+                    'SELECT count(*) FROM item_entries WHERE scope_key NOT IN (SELECT scope_key FROM scopes)',
+                'item stats without entry':
+                    'SELECT count(*) FROM item_stats WHERE entry_id NOT IN (SELECT entry_id FROM item_entries)',
+                'item entries without items':
+                    'SELECT count(*) FROM item_entries WHERE entry_id NOT IN (SELECT entry_id FROM item_entry_items)',
+                'source-namespaced items not reported as identities':
+                    "SELECT count(*) FROM items WHERE item_id NOT LIKE 'item:game:%' AND item_id NOT IN "
+                    "(SELECT canonical_id FROM identities WHERE kind = 'item')"}
+            for label, sql in checks_sql.items():
+                count = connection.execute(sql).fetchone()[0]
+                if count:
+                    problems.append(f'{count} {label}')
+            unknown_champions += connection.execute('SELECT count(DISTINCT champion_id) FROM item_entries '
+                'WHERE champion_id NOT IN (SELECT champion_id FROM champions) AND champion_id NOT IN '
+                "(SELECT canonical_id FROM identities WHERE kind = 'champion')").fetchone()[0]
         if unknown_champions:
             problems.append(f'{unknown_champions} champion ids neither catalogued nor reported as identities')
         if unknown_augments:

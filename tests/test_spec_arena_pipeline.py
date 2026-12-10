@@ -197,11 +197,14 @@ class ArenaCase(unittest.TestCase):
 
 class CleanSyntheticRoundBuildsWithoutFindings(ArenaCase):
     def test_complete_consistent_round_has_no_errors_nor_warnings(self):
-        # três fontes completas, mesmos 2 campeões, todas as cartas no catálogo, nomes iguais
+        # três fontes completas, mesmos 2 campeões, todas as cartas no catálogo, nomes iguais.
+        # Esta rodada só tem cartas (sem opgg/meta-items): design.md "Builds de Arena" manda a run
+        # sair sem itens com o aviso items_read; nenhum outro aviso é aceito. A rodada completa
+        # com itens, sem aviso nenhum, está em tests/test_spec_arena_items.py.
         manifest = self.build()
         self.assertTrue(manifest['ok'])
         self.assertEqual([], self.levels(manifest, 'error'))
-        self.assertEqual([], self.levels(manifest, 'warning'))
+        self.assertEqual(['items_read'], [c['check'] for c in self.levels(manifest, 'warning')])
 
 
 # --- Bytes brutos -------------------------------------------------------------------------

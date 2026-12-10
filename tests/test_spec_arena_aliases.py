@@ -145,10 +145,12 @@ class ExactAliasIsApplied(AliasCase):
             'com alias aplicado não sobra carta no namespace da fonte')
 
     def test_applied_alias_is_not_a_pending_warning(self):
-        # rodada base limpa + alias exato -> nenhuma pendência
+        # rodada base limpa + alias exato -> nenhuma pendência de alias. A rodada sintética não tem
+        # catálogo de itens, e isso gera o aviso `items_read` (design.md "Falha nos itens"), que não
+        # é pendência de alias.
         manifest = self.build()
         self.assertTrue(manifest['ok'], self.levels(manifest, 'error'))
-        self.assertEqual([], self.levels(manifest, 'warning'))
+        self.assertEqual([], [c for c in self.levels(manifest, 'warning') if c.get('check') != 'items_read'])
 
 
 # --- Qualquer divergência impede o alias -------------------------------------------------

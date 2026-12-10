@@ -311,3 +311,155 @@ def arenasweats_records(intake, champion_catalog, augment_catalog, arena_champio
             out.add(champion, 'pick', float(pick), RATIO, key, augment)
             out.add(champion, 'games', int(games), COUNT, key, augment)
     return out
+
+
+# --- Items (builds) --------------------------------------------------------------------
+#
+# Item ids are kept exactly as each source publishes them (`item:game:<id>`): Arena variants
+# (22xxxx/44xxxx) are different items from Summoner's Rift ones and are never mapped to them.
+# Names come from the OP.GG item catalog; groups (prismatic/boots/legendary) only from what a
+# source publishes (OP.GG lists, ArenaSweats table kind), never from id ranges or prices.
+# Every entry is a list of item ids in the source's order: one id for a single item, three for
+# an OP.GG core combination. Lists the source truncates record their size in the scope, and an
+# absent item means "not listed", not "unused".
+
+OPGG_ITEM_LISTS = ('core_items', 'boots', 'prism_items', 'last_items', 'starter_items')
+OPGG_ITEM_GROUPS = {'prism_items': 'prismatic', 'boots': 'boots'}
+OPGG_ITEM_METRICS = (('win', COUNT), ('play', COUNT), ('total_place', COUNT), ('first_place', COUNT),
+                     ('pick_rate', RATIO))
+BLITZ_ITEM_METRICS = (('tier', TIER), ('tier_filtered', TIER), ('avg_placement', PLACE),
+                      ('top_1_percent', RATIO), ('top_2_percent', RATIO), ('top_4_percent', RATIO),
+                      ('pick_rate', RATIO), ('num_games', COUNT), ('num_duos', COUNT))
+BLITZ_EMPTY_ITEM = '0'
+ITEM_ROW = re.compile(r'<tr data-kind="([a-z]+)" data-pick="item-(\d+)">(.*?)</tr>', re.S)
+WHEN = re.compile(r'cp-when--([a-z]+)')
+BUILD = re.compile(r'<section[^>]*id="build"(.*?)</section>', re.S)
+BUILD_CELL = re.compile(r'<a class="cp-glance__cell cp-glance__cell--([a-z]+)"(.*?)</a>', re.S)
+JUMP_ITEM = re.compile(r'data-jump="item-(\d+)"')
+SWEATS_ITEM_COLUMNS = (('tier_rank', TIER), ('top_3_percent', RATIO), ('win_percent_1st', RATIO),
+                       ('avg_place', PLACE), ('pick_percent', RATIO), ('games', COUNT))
+SWEATS_ITEM_LABELS = {'when': 'When', 'tier': 'Tier', 'tier_rank': 'Tier (data-v)', 'top_3_percent': 'Top 3 %',
+                      'win_percent_1st': 'Win % (1st)', 'avg_place': 'Avg place', 'pick_percent': 'Pick %',
+                      'games': 'Games', 'recommended': 'Recommended Build (position in the cell)'}
+SWEATS_BUILD_CELLS = {'core': 'recommended:core', 'prismatic': 'recommended:prismatic',
+                      'boots': 'recommended:boots'}
+
+
+def item_id(game_id):
+    return f'item:game:{int(game_id)}'
+
+
+def opgg_item_catalog(intake):
+    """{game id: {name_en, name_pt}} or None when the round has no item catalog."""
+    if set(intake.names('opgg', 'meta-items-')) != {'opgg/meta-items-en_US.json', 'opgg/meta-items-pt_BR.json'}:
+        return None     # both locales or none: a half catalog is treated as missing
+    catalog = {}
+    for locale, field in (('en_US', 'name_en'), ('pt_BR', 'name_pt')):
+        for row in intake.json(f'opgg/meta-items-{locale}.json')['data']:
+            catalog.setdefault(int(row['id']), {'game_id': int(row['id'])})[field] = row['name']
+    return catalog
+
+
+class ItemCollector:
+    """Item rows of one source; identity is resolved later against the catalog."""
+
+    def __init__(self, source):
+        self.source, self.rows, self.groups, self.list_sizes = source, [], {}, {}
+
+    def add(self, champion, scope_key, list_name, position, ids, metric, value, unit):
+        self.rows.append({'source': self.source, 'champion_id': champion, 'scope_key': scope_key,
+                          'list': list_name, 'position': position, 'game_ids': [int(i) for i in ids],
+                          'metric': metric, 'value': value, 'unit': unit})
+
+    def attest(self, game_id, group):
+        self.groups.setdefault(int(game_id), set()).add(group)
+
+
+def opgg_items(intake):
+    version = opgg_version(intake)
+    out = ItemCollector('opgg')
+    for name in intake.names('opgg', 'champion-'):
+        match = OPGG_CHAMPION_FILE.match(name)
+        if not match or match.group(2) != version:
+            continue
+        data = intake.json(name)['data']
+        cid = data['summary']['id']
+        champion, key = champion_id(cid), f'opgg:{cid}:{version}'
+        sizes = {}
+        for list_name in OPGG_ITEM_LISTS:
+            entries = data.get(list_name) or []
+            sizes[list_name] = len(entries)
+            for position, entry in enumerate(entries, 1):
+                ids = entry.get('ids') or []
+                if not ids:
+                    raise ValueError(f'{name}: {list_name} entry {position} without item ids')
+                if list_name in OPGG_ITEM_GROUPS and len(ids) == 1:
+                    out.attest(ids[0], OPGG_ITEM_GROUPS[list_name])
+                for metric, unit in OPGG_ITEM_METRICS:
+                    if entry.get(metric) is not None:
+                        out.add(champion, key, list_name, position, ids, metric, entry[metric], unit)
+        out.list_sizes[key] = sizes
+    return out
+
+
+def blitz_items(intake):
+    """Blitz publishes one unordered map item -> metrics, without groups."""
+    out = ItemCollector('blitz')
+    out.empty_item = 0
+    for name in intake.names('blitz', 'champion-'):
+        rows = intake.json(name).get('data') or []
+        if len(rows) != 1:
+            continue
+        row = rows[0]
+        patch = str(row['patch']) if row.get('patch') else None
+        champion, key = champion_id(row['champion_id']), f'blitz:{row["champion_id"]}:{patch or UNKNOWN}'
+        items = row['data'].get('items') or {}
+        out.list_sizes[key] = {'items': len(items)}
+        for game_id, values in items.items():
+            if game_id == BLITZ_EMPTY_ITEM:
+                out.empty_item += 1     # probably an empty slot; excluded by decision, counted
+                continue
+            for metric, unit in BLITZ_ITEM_METRICS:
+                if values.get(metric) is not None:
+                    out.add(champion, key, 'items', None, [game_id], metric, values[metric], unit)
+    return out
+
+
+def arenasweats_items(intake, champion_identities):
+    """The page's item table (kind as published) and its recommended build, in page order.
+
+    `champion_identities` maps slug -> canonical champion id, as resolved for the augments.
+    """
+    out = ItemCollector('arenasweats')
+    out.names, out.labels = {}, SWEATS_ITEM_LABELS
+    for name in intake.names('arenasweats', 'champion-'):
+        slug = name.split('champion-', 1)[1][:-len('.html')]
+        page = intake.raw(name).decode('utf-8', 'replace')
+        patches = sorted(set(PATCH.findall(page)))
+        key = f'arenasweats:{slug}:{",".join(patches) or UNKNOWN}'
+        champion = champion_identities[slug]
+        rows = ITEM_ROW.findall(page)
+        out.list_sizes[key] = {'item-list': len(rows)}
+        for position, (kind, raw_id, body) in enumerate(rows, 1):
+            gid = int(raw_id)
+            out.attest(gid, kind)
+            out.names.setdefault(gid, set()).add(html.unescape(ROW_NAME.search(body).group(1)))
+            when = WHEN.search(body)
+            if when:
+                out.add(champion, key, f'item-list:{kind}', position, [gid], 'when', when.group(1), LABEL)
+            cells = CELL.findall(body)
+            if len(cells) < len(SWEATS_ITEM_COLUMNS):
+                raise ValueError(f'ArenaSweats {slug}: item {gid} row has {len(cells)} cells')
+            cells = cells[-len(SWEATS_ITEM_COLUMNS):]
+            out.add(champion, key, f'item-list:{kind}', position, [gid], 'tier',
+                    TAG.sub('', cells[0][1]).strip(), LABEL)
+            for (metric, unit), (raw, _) in zip(SWEATS_ITEM_COLUMNS, cells):
+                out.add(champion, key, f'item-list:{kind}', position, [gid], metric,
+                        int(raw) if unit in (TIER, COUNT) else float(raw), unit)
+        build = BUILD.search(page)
+        for cell, body in BUILD_CELL.findall(build.group(1) if build else ''):
+            if cell in SWEATS_BUILD_CELLS:
+                for position, raw_id in enumerate(JUMP_ITEM.findall(body), 1):
+                    out.add(champion, key, SWEATS_BUILD_CELLS[cell], position, [raw_id],
+                            'recommended', position, RANK)
+    return out
