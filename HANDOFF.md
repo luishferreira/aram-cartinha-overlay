@@ -40,7 +40,13 @@ Testes (10/12/2026, commit 67e7b29), liberados pelo usuário:
 - Self-test da beta.6 ok (`data/local/launcher-qa/release-beta6-self-test.json`). O pacote de Arena embutido abre verificado.
 - A confirmar: o commit b419752 reescreveu `test_spec_overlay_redesign.py` junto com o código (cobertura fora do cabeçalho); falta uma revisão independente do test-writer.
 
-Release **v0.1.0-beta.8** (10/12/2026): colunas da aba Arena ordenáveis pelo cabeçalho, OP.GG primeiro (f3ba3ab, release f21d626, tag no origin). Build limpo na worktree lol-overlay-beta7 (source_dirty false), mesmos pacotes da beta.7; suíte 2009 testes ok (8 pulados); self-test ok (`data/local/launcher-qa/release-beta8-self-test.json`). Recibo em data/local/releases/v0.1.0-beta.8/published.json. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.8
+Release **v0.1.0-beta.9** (10/12/2026): a Arena passa a detectar ofertas de prata e ouro (815a407; versão c38ef2a; dublês de teste aab2d5d, tag no origin). Antes, as bordas das cartas da Arena ficavam alguns px fora dos pontos do Mayhem, e só o brilho das prismáticas passava.
+- Sem suíte completa e sem self-test, porque o usuário estava entrando em partida. Rodaram os testes sem janela da área (Arena, visual, ofertas e coletor): OK. A função nova está no PYZ.
+- Validado em dois replays 1080p do usuário (`Videos/obs/Replay 2026-12-10 19-41-11` e `20-00-33`): itens, bigorna de prata e cartas de ouro com estrela de nível. A estrela não muda a geometria. As únicas falhas eram quadros com a webcam do OBS sobre a carta 1.
+- Teste dos arsenais na Arena (fila nova 1750 "Arena 3x6", `CHERRY`, mapa 30): só aparece o conjunto com todos os mapas. Os conjuntos presos ao mapa 30 não aparecem. Os itens de Arena (22xxxx) aparecem e dá para comprar. Os conjuntos de teste já foram removidos, com backup em `data/local/arena-qa/itemset-probe/`.
+- Pendente: confirmar a beta.9 numa partida real de Arena; suíte completa e self-test quando o usuário liberar; e a ideia de importar arsenais de Arena (todos os mapas, criados ao entrar na partida de Arena e apagados ao sair).
+
+Anterior: release **v0.1.0-beta.8** (10/12/2026): colunas da aba Arena ordenáveis pelo cabeçalho, OP.GG primeiro (f3ba3ab, release f21d626, tag no origin). Build limpo na worktree lol-overlay-beta7 (source_dirty false), mesmos pacotes da beta.7; suíte 2009 testes ok (8 pulados); self-test ok (`data/local/launcher-qa/release-beta8-self-test.json`). Recibo em data/local/releases/v0.1.0-beta.8/published.json. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.8
 
 Anterior: release **v0.1.0-beta.7** (10/12/2026): aba Arena no launcher. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.7
 - Commits 395fcae (itens de Arena: pesquisa, pacote e canal), 3c021ba (aba Arena) e 7debdea (versão), com tag no origin.
