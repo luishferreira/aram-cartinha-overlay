@@ -33,6 +33,12 @@ def without_popularity(title):
     return " · ".join(parts)
 
 
+def title_popularity(title):
+    """The trailing popularity of a managed title ('67%', '<1%'), or None for unmeasured paths."""
+    last = title.split(" · ")[-1]
+    return last if " · " in title and re.fullmatch(r"<?\d+%", last) else None
+
+
 def path_label(title):
     """Path name of a managed title, ignoring a trailing popularity such as '67%' or '<1%'."""
     return without_popularity(title).split(" · ")[-1]
@@ -63,16 +69,32 @@ def by_sample(rows):
                                        json.dumps(r, sort_keys=True, ensure_ascii=True)))
 
 
-def build_set(champion, path, profiles, label, champion_options=()):
-    """One largest-sample profile and one coherent route, never maximum WR."""
-    chosen = None
+def main_route(profiles):
+    """Largest-sample profile and its largest-sample route holding exactly that core; never maximum WR."""
     for profile in sorted(profiles, key=lambda p: (-(metric(p,"sample_count") or 0), p["id"])):
         for route in by_sample(profile["routes"]):
             if route["purchase_order"] and Counter(route["purchase_order"]) == Counter(profile["item_set"]):
-                chosen = profile, route
-                break
-        if chosen:
-            break
+                return profile, route
+    return None
+
+
+def path_profiles(db, path):
+    """General (no card) ARAMKit profiles of one registry path, in its registered selection."""
+    profiles = []
+    for row in db.execute(
+        'SELECT id,metrics_json,item_set_json,routes_json,artifact,patch,selector FROM build_profiles '
+        'WHERE champion_id=? AND archetype=? AND augment_id IS NULL AND selection=?',
+        (path["champion_id"], path["native_key"], path.get("selection", "filtered"))):
+        profile = dict(row)
+        for field in ("metrics", "item_set", "routes"):
+            profile[field] = json.loads(profile.pop(field+"_json"))
+        profiles.append(profile)
+    return profiles
+
+
+def build_set(champion, path, profiles, label, champion_options=()):
+    """One largest-sample profile and one coherent route, never maximum WR."""
+    chosen = main_route(profiles)
     if not chosen:
         raise ValueError(f'No coherent purchase route: {path["id"]}')
     profile, route = chosen
@@ -251,15 +273,7 @@ def export_all(root=ROOT):
             champion = champions[path["champion_id"]]
             if not re.fullmatch(r"[A-Za-z0-9]+", champion["key"]):
                 raise ValueError("Invalid champion key")
-            profiles = []
-            for row in reader.db.execute(
-                'SELECT id,metrics_json,item_set_json,routes_json,artifact,patch,selector FROM build_profiles '
-                'WHERE champion_id=? AND archetype=? AND augment_id IS NULL AND selection=?',
-                (path["champion_id"], path["native_key"], path.get("selection", "filtered"))):
-                profile = dict(row)
-                for field in ("metrics", "item_set", "routes"):
-                    profile[field] = json.loads(profile.pop(field+"_json"))
-                profiles.append(profile)
+            profiles = path_profiles(reader.db, path)
             if path["champion_id"] not in general_cache:
                 general_cache[path["champion_id"]] = []
                 for row in reader.db.execute(

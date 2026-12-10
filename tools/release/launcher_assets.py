@@ -76,8 +76,22 @@ def linked_item_ids(root):
     finally:db.close()
 
 
+def build_item_ids(root):
+    """Items the launcher's probable builds show: every ARAMKit path of the active data run."""
+    import sqlite3
+    from tools.items.probable_build import build_item_ids as ids_of, champion_builds
+    run=json.loads((root/'data/pipeline/current.json').read_text('utf8'))['run']
+    if not re.fullmatch(r'[0-9a-f]{24}',run):raise ValueError('Invalid data run')
+    db=sqlite3.connect((root/'data/pipeline/runs'/run/'mayhem.sqlite3').resolve().as_uri()+'?mode=ro',uri=True)
+    db.row_factory=sqlite3.Row
+    try:
+        return sorted({i for paths in champion_builds(root,db,run).values() for build in paths.values()
+                       for i in ids_of(build)})
+    finally:db.close()
+
+
 def collect_items(root,version):
-    """Add official item icons and pt-BR names for the card-linked items to the pinned assets."""
+    """Add official item icons and pt-BR names for card-linked and probable-build items to the pinned assets."""
     from PIL import Image
     if not re.fullmatch(r'\d+\.\d+\.\d+',version):raise ValueError('Invalid asset version')
     folder=root/'research/launcher-assets'/version
@@ -98,6 +112,8 @@ def collect_items(root,version):
     raw=fetch(url);catalog=json.loads(raw)['data']
     wanted=linked_item_ids(root);missing=[i for i in wanted if str(i) not in catalog]
     if missing:raise ValueError(f'Items absent from Riot {version}: {missing}')
+    # Build items newer than the pinned Riot version stay without an icon (named from the catalog).
+    wanted=sorted(set(wanted)|{i for i in build_item_ids(root) if str(i) in catalog})
     items={}
     for ident in wanted:
         entry=catalog[str(ident)];name=entry['image']['full']

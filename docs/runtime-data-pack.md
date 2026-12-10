@@ -25,7 +25,7 @@ O diagnóstico por tabela e escopo está em `data/runtime/source-size-report.jso
 - `champions.json`: 173 campeões;
 - `augments-ptbr.json` e `augments-enus.json`: nomes usados no reconhecimento;
 - `item-sets.json`: todos os 485 caminhos e seus IDs de propriedade;
-- `launcher.json`: tiers/win rates por fonte e combinações de feitiços para os 173 campeões, com proveniência;
+- `launcher.json`: tiers/win rates por fonte e combinações de feitiços para os 173 campeões, com proveniência; desde 10/12/2026 também `path_popularity`, `builds` (build provável por caminho ARAMKit, ver [launcher](launcher.md#build-provável)) e `item_names` (pt-BR do `item.json` fixado da Riot em `research/launcher-assets/`, conferido por hash; trocar esses assets exige gerar o pacote de novo);
 - `champion-portraits.zip`: retratos dos 173 campeões e 34 ícones de feitiços do CDN oficial da Riot, com manifesto e hashes;
 - `manifest.json`: hashes, versões, contagens, tamanhos e metadados das fontes.
 

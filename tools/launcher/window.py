@@ -16,6 +16,7 @@ from tools.launcher.data_updates import DataUpdateService,describe
 from tools.live.data_paths import active_pack
 from tools.launcher.portraits import Portraits,PortraitStrip
 from tools.launcher.spells import SpellPair
+from tools.launcher.builds import BuildCard
 from tools.live.common import normalized
 from tools.version import APP_VERSION
 from tools.ui import theme
@@ -183,8 +184,9 @@ class Launcher:
         self.source_grids=[];self.grid_frames={}
         self.source_rows=self.source_grid(right)
         self.spell_rows=self.spell_table(right)
-        self.text(right,'Caminhos de build',9,color=MUTED).pack(fill='x',pady=(theme.SPACE['lg'],0))
-        self.paths=self.text(right,'',10,wraplength=300);self.paths.pack(fill='x',pady=(theme.SPACE['xs'],0))
+        self.text(right,'Build provável',9,color=MUTED).pack(fill='x',pady=(theme.SPACE['lg'],0))
+        self.paths=BuildCard(right,self.portraits,self.item_name,per_row=2,chips_per_row=3,size=24)
+        self.paths.pack(fill='x',pady=(theme.SPACE['xs'],0))
         self.build_draft()
 
     def source_grid(self,parent):
@@ -243,10 +245,16 @@ class Launcher:
         self.draft_hint=SpellPair(left,self.portraits,size=22)
         self.draft_metrics=self.source_grid(left)
         # The select screen also shows the paths the watcher imports, not only the offline list.
-        self.text(left,'Caminhos de build',9,color=MUTED).pack(fill='x',pady=(theme.SPACE['md'],0))
-        self.draft_paths=self.text(left,'',10,wraplength=420);self.draft_paths.pack(fill='x',pady=(theme.SPACE['xs'],0))
         right=tk.Frame(focus,bg=PANEL);right.pack(side='right',fill='both')
         self.draft_spells=self.spell_table(right)
+        # The build sits between metrics and spells: below them it would not fit the minimum height.
+        middle=tk.Frame(focus,bg=PANEL);middle.pack(side='right',fill='both',padx=(0,theme.SPACE['xl']))
+        self.draft_paths=BuildCard(middle,self.portraits,self.item_name,per_row=4,chips_per_row=3,size=24,
+                                   title='Build provável')
+        self.draft_paths.pack(fill='x',pady=(theme.SPACE['xs'],0))
+
+    def item_name(self,ident):
+        return self.portraits.item_name(ident) or self.data.item_name(ident)
 
     def choose_portrait(self,ident):
         self.selected=ident
@@ -333,8 +341,7 @@ class Launcher:
             labels[0].set(row['ids'] if row else [])
             for label,value in zip(labels[1:],(percent(row.get('pick_rate')),percent(row.get('win_rate'))) if row else ('—','—')):
                 label.configure(text=value)
-        paths=' · '.join(c['paths']) or 'Sem caminho disponível'
-        self.paths.configure(text=paths);self.draft_paths.configure(text=paths)
+        self.paths.set(c);self.draft_paths.set(c)
         self.draft_name.configure(text=c['name'])
         self.draft_hint.set(hint)
         if hint:self.draft_hint.pack(fill='x',before=self.grid_frames[self.draft_hint.master],pady=(1,5))

@@ -126,6 +126,10 @@ class ChampionData:
         champion = self.champion(ident) or {}
         return {k:v.get('value') for k,v in champion.get('sources',{}).get(source,{}).get('metrics',{}).items()}
 
+    def item_name(self,ident):
+        # Packs older than the probable builds carry no names: the id stands in.
+        return self.data.get('item_names',{}).get(str(ident),str(ident))
+
     def spells(self,ident):
         champion = self.champion(ident) or {}
         return sorted(champion.get('summoners',{}).get('aramkit',{}).get('rows',[]),

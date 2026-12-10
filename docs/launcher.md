@@ -24,6 +24,17 @@ Os 173 retratos do Data Dragon oficial da Riot, versão de imagens 16.22.1, est�
 
 O painel do campeão mostra as duas fontes separadas, seus patches, as três combinações de feitiços mais usadas no ARAMKit (popularidade e vitória) e os caminhos de build que o importador tem disponíveis. As datas e proveniências completas continuam no pacote salvo. São dados dos snapshots salvos; não existe atualização automática das estatísticas de patch.
 
+### Build provável
+
+Desde 10/12/2026, a lista de caminhos virou o cartão **Build provável** (consulta e seleção). Os chips mostram todos os caminhos que o importador tem, na ordem da loja, com a popularidade do título (parcela das partidas do campeão no caminho; tooltip explica). Escolher um chip mostra a build do caminho, calculada em `tools/items/probable_build.py`:
+
+- **Rota:** a mesma do arsenal (perfil geral `filtered`/reserva de maior amostra; rota de maior amostra com exatamente o núcleo; nunca maior WR).
+- **Início:** conjunto inicial de maior amostra da rota. **Núcleo:** três itens na ordem de compra da rota.
+- **Botas:** bota real mais comum da rota com sua %, e ao lado a % de "sem botas" (que costuma ser maior em Mayhem). O item 0 da fonte nunca vira item.
+- **Depois:** três `laterItems` da rota com maior amostra (não o `rank` da fonte, que não é popularidade), sem itens do núcleo ou das botas.
+
+Todas as % são parcelas individuais das partidas **daquela rota** (a nota mostra patch e n). Não é uma build conjunta de seis itens nem ordem de 4º/5º/6º: o ARAMKit não publica slot por caminho, e os slots gerais do campeão misturam caminhos (126 de 173 campeões têm mais de um). Itens exclusivos entre si não são filtrados (o catálogo não traz grupos únicos). Caminhos sem rota ARAMKit (os inferidos pelo classificador) mostram "Sem rota do ARAMKit neste caminho"; um pacote de dados anterior, sem o campo, não mostra essa frase. Ícones vêm de `launcher_assets items` (Data Dragon fixado); um item mais novo que a versão fixada aparece com "?" e o nome no hover.
+
 A confirmação verde de arsenais exige campeão, geração de dados e PID do importador atual correspondentes. Um sucesso de uma execução/campeão anterior não confirma a seleção atual. O importador mantém suas proteções e backups, e continua restrito à seleção. Iniciar partida minimiza a janela; o overlay continua operando. Retornar do jogo reabre a janela sem iniciar novos workers.
 
 ## Dados distribuídos
