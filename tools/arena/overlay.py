@@ -49,6 +49,13 @@ def start_data_updates(stop, log):
     return updates
 
 
+def start_item_sets(stop, log):
+    """Arena item sets in the client, in the background (see tools/arena/item_sets.py); separate
+    from the Mayhem importer."""
+    from .item_sets import start
+    return start(stop, runtime_root, log)
+
+
 def offer_names(normalize, root=None):
     """OCR name index of the Arena cards, {normalized name: {id: name}}, PT-BR and English names
     from the Arena pack; None without a pack. `normalize` is the reader's own normalization.
@@ -77,6 +84,7 @@ class ArenaPanel:
         self.tk, self.root, self.host, self.log = tk, root, host, log
         self.runtime = runtime if runtime is not None else ArenaRuntime.open(runtime_root(), verify_database=False)
         self.source_index = 0
+        self.tab = 'cards'      # 'cards' or 'items'; a click on the tab name switches
         self.drawn = None
         self.window = tk.Toplevel(root)
         self.window.withdraw()
@@ -101,6 +109,39 @@ class ArenaPanel:
         self.drawn = None
         self.log('arena_source', source=self.source)
 
+    def show_tab(self, tab):
+        if tab != self.tab:
+            self.tab = tab
+            self.drawn = None
+            self.log('arena_tab', tab=tab)
+
+    def tabs(self):
+        row = self.tk.Frame(self.frame, bg=theme.BG)
+        row.pack(fill='x', pady=(theme.SPACE['xs'], 0))
+        for key, text in (('cards', 'Cartas'), ('items', 'Itens')):
+            active = key == self.tab
+            widget = self.tk.Label(row, text=text, fg=theme.TEXT if active else theme.MUTED, bg=theme.BG,
+                                   font=(theme.TEXT_FONT, 10, 'bold' if active else 'normal'),
+                                   padx=0, cursor='hand2')
+            widget.pack(side='left', padx=(0, theme.SPACE['md']))
+            widget.bind('<Button-1>', lambda event, key=key: self.show_tab(key))
+
+    def rows(self, groups):
+        for title, rows in groups:
+            self.label(self.frame, title, theme.MUTED, 9, 'bold', pady=(theme.SPACE['sm'], 0))
+            if not rows:
+                self.label(self.frame, '—', theme.MUTED, 9)
+            for row in rows:
+                line = self.tk.Frame(self.frame, bg=theme.BG)
+                line.pack(fill='x')
+                color = theme.TIER.get(str(row['badge'])[:1], theme.TEXT)
+                self.tk.Label(line, text=row['badge'], fg=color, bg=theme.BG, width=6, anchor='nw',
+                              font=(theme.NUMBER_FONT, 10, 'bold')).pack(side='left', anchor='n')
+                self.tk.Label(line, text=row['name'], fg=theme.TEXT, bg=theme.BG, anchor='w', justify='left',
+                              wraplength=WIDTH - 2 * theme.SPACE['md'] - 52,
+                              font=(theme.TEXT_FONT, 10)).pack(side='left')
+                self.label(self.frame, row['detail'], theme.MUTED, 9, padx=(52, 0))
+
     def label(self, parent, text, color=theme.TEXT, size=10, weight='normal', font=theme.TEXT_FONT, **pack):
         widget = self.tk.Label(parent, text=text, fg=color, bg=theme.BG, font=(font, size, weight),
                                anchor='w', justify='left', wraplength=WIDTH - 2 * theme.SPACE['md'])
@@ -120,29 +161,27 @@ class ArenaPanel:
         if champion_id is None:
             self.label(self.frame, 'Campeão não identificado.', theme.MUTED, pady=(theme.SPACE['xs'], 0))
             return
-        view = panel.best_cards(self.runtime, champion_id, self.source, PER_RARITY)
-        button = self.tk.Label(header, text=f'{view["label"]} ▸', fg=theme.FOCUS, bg=theme.CONTROL,
+        button = self.tk.Label(header, text=f'{panel.SOURCE_LABELS[self.source]} ▸', fg=theme.FOCUS, bg=theme.CONTROL,
                                font=(theme.TEXT_FONT, 9, 'bold'), padx=theme.SPACE['sm'], cursor='hand2')
         button.pack(side='right')
         button.bind('<Button-1>', self.cycle_source)
+        self.tabs()
+        if self.tab == 'items':
+            view = panel.best_items(self.runtime, champion_id, self.source, panel.ITEM_ROWS)
+            if not view['has_items']:
+                self.label(self.frame, panel.NO_ITEMS, theme.MUTED, pady=(theme.SPACE['sm'], 0))
+            elif not view['covered']:
+                self.label(self.frame, 'Esta fonte não tem itens deste campeão.', theme.MUTED, pady=(theme.SPACE['sm'], 0))
+            else:
+                self.rows(view['groups'])
+            return
+        view = panel.best_cards(self.runtime, champion_id, self.source, PER_RARITY)
         if view['note']:
             self.label(self.frame, view['note'], theme.MUTED, 9)
         if not view['covered']:
             self.label(self.frame, 'Esta fonte não tem dados deste campeão.', theme.MUTED, pady=(theme.SPACE['sm'], 0))
         else:
-            for title, rows in view['groups']:
-                self.label(self.frame, title, theme.MUTED, 9, 'bold', pady=(theme.SPACE['sm'], 0))
-                if not rows:
-                    self.label(self.frame, '—', theme.MUTED, 9)
-                for row in rows:
-                    line = self.tk.Frame(self.frame, bg=theme.BG)
-                    line.pack(fill='x')
-                    color = theme.TIER.get(str(row['badge'])[:1], theme.TEXT)
-                    self.tk.Label(line, text=row['badge'], fg=color, bg=theme.BG, width=6, anchor='w',
-                                  font=(theme.NUMBER_FONT, 10, 'bold')).pack(side='left')
-                    self.tk.Label(line, text=row['name'], fg=theme.TEXT, bg=theme.BG, anchor='w',
-                                  font=(theme.TEXT_FONT, 10)).pack(side='left')
-                    self.label(self.frame, row['detail'], theme.MUTED, 9, padx=(52, 0))
+            self.rows(view['groups'])
         self.label(self.frame, panel.VARIANT_NOTE, theme.MUTED, 9, pady=(theme.SPACE['sm'], 0))
 
     def update(self, champion_id, champion_name, game, visible):
@@ -150,7 +189,7 @@ class ArenaPanel:
         if not visible or not game:
             self.hide()
             return
-        signature = (champion_id, self.source, self.runtime is not None)
+        signature = (champion_id, self.source, self.tab, self.runtime is not None)
         if signature != self.drawn:
             self.drawn = signature   # set first: a failing draw is not retried every tick
             self.draw(champion_id, champion_name)

@@ -13,6 +13,8 @@ Regras (costura ampliada, decisão do usuário de 10/12/2026):
   conhece o caminho é o canal de Arena.
 - Módulos do Mayhem: tools/data, tools/recommendation, tools/live, tools/items, tools/launcher,
   tools/release (pedido do coordenador).
+- No sentido inverso, de tools.items os módulos de tools/arena só importam tools.items.lcu
+  (cliente HTTP local compartilhado; design.md "Arsenal (implementado em 10/12/2026)").
 Análise de texto/AST, sem importar os módulos do Mayhem.
 """
 import ast
@@ -214,6 +216,89 @@ class MayhemDoesNotReferenceArenaDataTests(unittest.TestCase):
             if hits:
                 offenders[rel(path)] = hits
         self.assertEqual(offenders, {})
+
+
+def items_imports(tree):
+    """Módulos de tools.items importados por um módulo de tools/arena, já resolvidos.
+
+    `from tools.items import lcu` conta como 'tools.items.lcu'; `from tools import items` e
+    `from .. import items` contam como o pacote inteiro; `from ..items.x import y` como 'tools.items.x'.
+    """
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == 'tools.items' or alias.name.startswith('tools.items.'):
+                    found.append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ''
+            if node.level == 0 and module == 'tools.items':
+                found.extend(f'tools.items.{a.name}' for a in node.names)
+            elif node.level == 0 and module.startswith('tools.items.'):
+                found.append(module)
+            elif node.level == 0 and module == 'tools' and any(a.name == 'items' for a in node.names):
+                found.append('tools.items')
+            elif node.level >= 2 and module == 'items':
+                found.extend(f'tools.items.{a.name}' for a in node.names)
+            elif node.level >= 2 and module.startswith('items.'):
+                found.append(f'tools.{module}')
+            elif node.level >= 2 and module == '' and any(a.name == 'items' for a in node.names):
+                found.append('tools.items')
+        elif isinstance(node, ast.Call):
+            for arg in node.args[:1]:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) \
+                        and arg.value.startswith('tools.items'):
+                    found.append(arg.value)
+    return found
+
+
+# Pedido do coordenador (10/12/2026) e design.md "Arsenal": a Arena só reaproveita o cliente HTTP
+# local (tools.items.lcu); nada do importador/arsenais do Mayhem
+ALLOWED_ARENA_FROM_ITEMS = {'tools.items.lcu'}
+
+
+class ArenaUsesOnlyLcuFromItemsTests(unittest.TestCase):
+    def classify(self, source):
+        return items_imports(ast.parse(source))
+
+    def test_classifier_sees_allowed_and_forbidden_forms(self):
+        allowed = ('from tools.items.lcu import COLLECTION_LOCK, Lcu',
+                   'from tools.items import lcu',
+                   'import tools.items.lcu',
+                   'from ..items.lcu import Lcu')
+        for source in allowed:
+            with self.subTest(source=source):
+                self.assertEqual(['tools.items.lcu'], self.classify(source))
+        forbidden = {
+            'from tools.items.import_sets import Importer': 'tools.items.import_sets',
+            'from tools.items import static_sets': 'tools.items.static_sets',
+            'from tools import items': 'tools.items',
+            'import tools.items.watcher': 'tools.items.watcher',
+            'from ..items import import_sets': 'tools.items.import_sets',
+            'import importlib\nimportlib.import_module("tools.items.static_sets")': 'tools.items.static_sets',
+        }
+        for source, module in forbidden.items():
+            with self.subTest(source=source):
+                found = self.classify(source)
+                self.assertIn(module, found)
+                self.assertFalse(set(found) <= ALLOWED_ARENA_FROM_ITEMS)
+
+    def test_arena_modules_import_only_lcu_from_items(self):
+        offenders = {}
+        for path in (ROOT / 'tools' / 'arena').rglob('*.py'):
+            if '__pycache__' in path.parts:
+                continue
+            extra = [m for m in items_imports(ast.parse(path.read_text(encoding='utf-8'), filename=str(path)))
+                     if m not in ALLOWED_ARENA_FROM_ITEMS]
+            if extra:
+                offenders[rel(path)] = extra
+        self.assertEqual(offenders, {})
+
+    def test_arena_item_sets_module_exists_and_uses_lcu(self):
+        # garante que o caso acima não passa por não achar o módulo novo
+        path = ROOT / 'tools' / 'arena' / 'item_sets.py'
+        self.assertTrue(path.is_file())
+        self.assertIn('tools.items.lcu', items_imports(ast.parse(path.read_text(encoding='utf-8'))))
 
 
 class ArenaIntakeIsSeparateTests(unittest.TestCase):

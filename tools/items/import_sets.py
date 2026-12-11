@@ -8,6 +8,7 @@ import time
 
 from tools.items.static_sets import ROOT, encode, digest, validate_set, TITLE_PREFIX, LEGACY_TITLE_PREFIXES
 from tools.app_paths import local_root
+from tools.items.lcu import COLLECTION_LOCK
 
 
 def projection(value):
@@ -54,7 +55,11 @@ class Importer:
         if not {s['uid'] for s in bundle['itemSets']} <= self.owned:
             raise ValueError('Generated item set outside managed identities')
 
-    def sync(self, client, champion_id, map_id=12, dry_run=False, context_guard=None):
+    def sync(self, *args, **kwargs):
+        with COLLECTION_LOCK:
+            return self._sync(*args, **kwargs)
+
+    def _sync(self, client, champion_id, map_id=12, dry_run=False, context_guard=None):
         sid = client.account()
         desired = [copy.deepcopy(s) for s in self.bundle["itemSets"] if s["associatedChampions"]==[champion_id]]
         if not desired:
@@ -115,7 +120,11 @@ class Importer:
         (self.folder/"last-import.json").write_bytes(encode(result))
         return result
 
-    def restore(self, client, backup):
+    def restore(self, *args, **kwargs):
+        with COLLECTION_LOCK:
+            return self._restore(*args, **kwargs)
+
+    def _restore(self, client, backup):
         path = Path(backup).resolve()
         if (self.folder/"backups").resolve() not in path.parents:
             raise ValueError("Restore only accepts this project's local backups")

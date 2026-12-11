@@ -27,7 +27,7 @@ Builds de Arena, fases 1 e 2 (10/12/2026, não commitado). Desenho em `docs/aren
   - O job diário monta e publica os dois esquemas (`generations`).
   - Revisões: o rules-reviewer foi aplicado. O test-writer criou `tests/test_spec_arena_items_pack.py` e ajustou `channel/items/aliases`. Os 633 testes `test_spec_arena_*` passam.
   - Decisão do usuário: manter os itens. Um app com esquema 2 nunca volta para o esquema 1 (`channel.replaces`).
-- **Teste do Arsenal na Arena (10/12):** três conjuntos "TESTE Arena A/B/C" foram gravados no cliente para todos os campeões, pelo `data/local/arena-qa/itemset_probe.py`. Falta jogar uma Arena e ver quais aparecem na loja; depois, rodar `itemset_probe.py remove`.
+- **Teste do Arsenal na Arena (10/12):** três conjuntos "TESTE Arena A/B/C" foram gravados no cliente para todos os campeões, pelo `data/local/arena-qa/itemset_probe.py`. Resultado: só o B (todos os mapas) apareceu na loja, com os itens 22xxxx compráveis. Os três já foram removidos.
 - **Limpeza feita a pedido do usuário:** apagados os arquivos antigos do Blitz `Config/Global/Recommended/!!!blitz-0.json` e `!!!blitz-1.json` (arsenais "Blitz: Crit Aphelios", que valiam para todo campeão).
 - **Aba Arena no launcher (10/12, não commitada):** `tools/arena/launcher.py` mostra os 173 campeões por fonte (tier, média, top, 1º lugar, escolha, jogos), mais um detalhe com as três fontes. A janela importa só esse módulo, dentro de um try. Ainda sem cartas e sem build. Os testes novos são `test_spec_arena_launcher.py` e o de isolamento atualizado; os 692 `test_spec_arena_*` passam. A janela só foi medida (layout cabe), nunca vista na tela.
 - **Próximo:** fase 4, a aba Itens no painel TAB. A suíte completa (test-runner) roda no fim da feature.
@@ -45,6 +45,27 @@ Release **v0.1.0-beta.9** (10/12/2026): a Arena passa a detectar ofertas de prat
 - Validado em dois replays 1080p do usuário (`Videos/obs/Replay 2026-12-10 19-41-11` e `20-00-33`): itens, bigorna de prata e cartas de ouro com estrela de nível. A estrela não muda a geometria. As únicas falhas eram quadros com a webcam do OBS sobre a carta 1.
 - Teste dos arsenais na Arena (fila nova 1750 "Arena 3x6", `CHERRY`, mapa 30): só aparece o conjunto com todos os mapas. Os conjuntos presos ao mapa 30 não aparecem. Os itens de Arena (22xxxx) aparecem e dá para comprar. Os conjuntos de teste já foram removidos, com backup em `data/local/arena-qa/itemset-probe/`.
 - Pendente: confirmar a beta.9 numa partida real de Arena; suíte completa e self-test quando o usuário liberar; e a ideia de importar arsenais de Arena (todos os mapas, criados ao entrar na partida de Arena e apagados ao sair).
+
+**Arsenal da Arena (10/12, não commitado):** `tools/arena/item_sets.py` grava três conjuntos ("Arena · OP.GG/ArenaSweats/Blitz", só botas e lendários, para todos os mapas) na seleção de Arena e os remove fora dela. O casco liga o módulo por `tools.arena.overlay.start_item_sets`. Há uma trava nova, `tools.items.lcu.COLLECTION_LOCK`, segurada também pelo `Importer` do Mayhem (`sync` e `restore`), sem mudar o resultado dele.
+- Dry-run contra o cliente, com o pacote de esquema 2 montado no scratch (a4b90752): 173 de 173 campeões com 3 conjuntos, todos os IDs no catálogo do cliente. Nada foi gravado.
+- **Ainda não funciona no app:** nenhum pacote de esquema 2 foi publicado nem ativado. Antes, falta a primeira publicação com itens (disparo manual com `first` e data-auditor). Até lá o módulo registra `no_item_data`.
+- O rules-reviewer foi aplicado: thread protegida, trava compartilhada, nada removido com a sessão ilegível, runtime fechado, checagem mais espaçada no jogo. Desenho e riscos estão em `docs/arena/design.md`, "Arsenal".
+- Primeiro teste real (10/12, a partir do projeto, com o pacote do scratch): não importou. O watcher ficou em `idle`, sem erro e sem registrar o que leu. Hipótese, a confirmar: a leitura do campeão na seleção da fila 1750. Há um runner de diagnóstico em segundo plano (`<scratch>/arena_sets_debug.py`, log `arena-sets-debug.jsonl` e `arena-champselect-snapshot.json`) esperando a próxima seleção de Arena.
+- A loja da Arena vende na "Bigorna" os itens genéricos da OP.GG (220001–220007, por exemplo "Item Lendário de Tanque", 2250). Hoje eles ficam fora dos arsenais por não terem grupo; podem entrar depois.
+
+**Primeira publicação de Arena com itens (11/12/2026 ~01:13Z):** dispatch do `arena-data-daily.yml` com `publish` e `first` (run 48686215924, success). O índice agora tem `c3f6206e` (esquema 2, 11,3 MB) e `434706af` (esquema 1), da pesquisa `daily-2026-12-11-ea237407ac91`, e ainda `de18da3e`. O data-auditor achou o pacote saudável:
+- os hashes conferem, e os dois esquemas trazem as mesmas cartas;
+- 173 campeões com cartas e itens nas três fontes; 191 itens, 0 conflitos;
+- a beta.9 escolhe o `c3f6206e`.
+
+Alertas leves:
+- o item 226660 vem sem `name_en`;
+- 16 itens ficam sem grupo, entre eles os genéricos 22000x da Bigorna;
+- a Blitz publica sem `position`;
+- a exclusão da fila 450 não dá para verificar no pacote (a confirmar);
+- as botas da OP.GG subiram de 1.005 para 1.153 entradas em relação à pesquisa de 10/12 (a confirmar).
+
+**Aba Itens no painel TAB da Arena (10/12, não commitada):** abas "Cartas | Itens" no `ArenaPanel`, com `panel.best_items` por fonte. Revisada, e os ajustes do revisor foram aplicados: grupo "Sem grupo" na Blitz, `when` em português, `covered` pelas linhas. Medida numa janela oculta: no máximo uns 780 px de altura e dentro dos 330 px de largura. Com o pacote atual de esquema 1 ela mostra "ainda não tem builds"; só ganha conteúdo depois da primeira publicação de esquema 2.
 
 Anterior: release **v0.1.0-beta.8** (10/12/2026): colunas da aba Arena ordenáveis pelo cabeçalho, OP.GG primeiro (f3ba3ab, release f21d626, tag no origin). Build limpo na worktree lol-overlay-beta7 (source_dirty false), mesmos pacotes da beta.7; suíte 2009 testes ok (8 pulados); self-test ok (`data/local/launcher-qa/release-beta8-self-test.json`). Recibo em data/local/releases/v0.1.0-beta.8/published.json. https://github.com/luishferreira/aram-cartinha-overlay/releases/tag/v0.1.0-beta.8
 

@@ -103,3 +103,100 @@ def best_cards(runtime, champion_id, source, per_rarity=5, language='pt'):
         groups.append((label, [{k: v for k, v in r.items() if k != 'key'} for r in ordered]))
     return {'source': source, 'label': SOURCE_LABELS[source], 'note': SOURCE_NOTES[source],
             'covered': covered, 'groups': groups}
+
+
+# Items tab (docs/arena/design.md, "Painel (TAB)"): per source, in its own lists, groups and metrics.
+ITEM_ROWS = 4
+NO_ITEMS = 'Este pacote de dados ainda não tem builds.'
+WHEN = {'early': 'cedo', 'late': 'tarde'}   # ArenaSweats "Early · Round 2 pick" / "Late · usually third or later"
+
+
+def item_name(item, language='pt'):
+    return item.get('name_pt' if language == 'pt' else 'name_en') or item.get('name_en') or str(item['game_id'])
+
+
+def entry_names(entry, language='pt'):
+    return ' + '.join(item_name(i, language) for i in entry['items'])
+
+
+def ordered(entries, name):
+    return sorted((e for e in entries if e['list'] == name),
+                  key=lambda e: (e['position'] is None, e['position'] or 0))
+
+
+def first_place(metrics):
+    """OP.GG 1st place = first_place/play, the one derivation also used on the launcher."""
+    first, play = value(metrics, 'first_place'), value(metrics, 'play')
+    return first / play if first is not None and play else None
+
+
+def opgg_row(entry, language):
+    m = entry['metrics']
+    return {'name': entry_names(entry, language), 'badge': percent(first_place(m)),
+            'detail': f'1º lugar · pick {percent(value(m, "pick_rate"))} · {count(value(m, "play"))} jogos'}
+
+
+def arenasweats_row(entry, language):
+    m = entry['metrics']
+    when = value(m, 'when')
+    return {'name': entry_names(entry, language), 'badge': value(m, 'tier') or '—',
+            'detail': (f'média {value(m, "avg_place"):.2f}'.replace('.', ',') if value(m, 'avg_place') is not None else 'média —')
+            + f' · top 3 {percent(value(m, "top_3_percent"))} · {count(value(m, "games"))} jogos'
+            + (f' · {WHEN.get(when, when)}' if when else '')}
+
+
+def blitz_row(entry, language):
+    m = entry['metrics']
+    tier, place = value(m, 'tier'), value(m, 'avg_placement')
+    return {'name': entry_names(entry, language), 'badge': f'T{tier}' if tier is not None else '—',
+            'detail': (f'média {place:.2f}'.replace('.', ',') if place is not None else 'média —')
+            + f' · top 4 {percent(value(m, "top_4_percent"))} · {count(value(m, "num_games"))} jogos'}
+
+
+def opgg_items(entries, language, rows):
+    cores = sorted(ordered(entries, 'core_items'), key=lambda e: -(value(e['metrics'], 'play') or 0))[:min(3, rows)]
+    return [('Núcleos mais jogados', [opgg_row(e, language) for e in cores]),
+            ('Botas', [opgg_row(e, language) for e in ordered(entries, 'boots')[:rows]]),
+            ('Prismáticos', [opgg_row(e, language) for e in ordered(entries, 'prism_items')[:rows]])]
+
+
+def arenasweats_items(entries, language, rows):
+    core = ordered(entries, 'recommended:core')
+    build = [{'name': ' + '.join(item_name(i, language) for e in core for i in e['items']),
+              'badge': 'rec.', 'detail': 'build recomendada pelo ArenaSweats'}] if core else []
+    return [('Build recomendada', build),
+            ('Prismáticos', [arenasweats_row(e, language) for e in ordered(entries, 'item-list:prismatic')[:rows]]),
+            ('Botas', [arenasweats_row(e, language) for e in ordered(entries, 'item-list:boots')[:rows]])]
+
+
+def blitz_items(entries, language, rows):
+    def key(e):
+        tier, place = value(e['metrics'], 'tier'), value(e['metrics'], 'avg_placement')
+        return (tier is None, tier or 0, place if place is not None else 99)
+    groups = {'prismatic': [], 'boots': [], 'legendary': [], 'none': []}
+    for entry in sorted(entries, key=key):
+        kinds = {i['group'] for i in entry['items']}
+        group = kinds.pop() if len(kinds) == 1 and kinds <= {'prismatic', 'boots', 'legendary'} else 'none'
+        groups[group].append(blitz_row(entry, language))
+    # "Sem grupo": neither OP.GG nor ArenaSweats attests the item, or they disagree; shown apart
+    result = [('Prismáticos', groups['prismatic'][:rows]), ('Botas', groups['boots'][:rows]),
+              ('Lendários', groups['legendary'][:rows])]
+    return result + ([('Sem grupo', groups['none'][:2])] if groups['none'] else [])
+
+
+ITEM_VIEWS = {'opgg': opgg_items, 'arenasweats': arenasweats_items, 'blitz': blitz_items}
+
+
+def best_items(runtime, champion_id, source, rows=ITEM_ROWS, language='pt'):
+    """{'source', 'label', 'has_items', 'covered', 'groups': [(title, [rows])]} for one source.
+
+    Rows are {'name', 'badge', 'detail'} with the source's own metrics; an item a source does not
+    list is absent, never zero. Generic anvil items (e.g. "Item Lendário de Mago") stay as published.
+    """
+    if source not in SOURCES:
+        raise ValueError(f'Unknown Arena source: {source}')
+    has_items = bool(getattr(runtime, 'has_items', False))
+    entries = runtime.champion_items(champion_id, source) if has_items else []
+    groups = ITEM_VIEWS[source](entries, language, rows) if entries else []
+    return {'source': source, 'label': SOURCE_LABELS[source], 'has_items': has_items,
+            'covered': any(rows for _, rows in groups), 'groups': groups}

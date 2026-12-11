@@ -118,6 +118,7 @@ class DebugApp:
         self.arena_offer = None
         self.arena_name_index = False   # not loaded yet; None means no Arena pack
         self.arena_updates, self.arena_applied = None, 0
+        self.arena_item_sets = None
         self.arena_names_epoch = 0   # bumped when the Arena pack changes; a late old index is dropped
         if not args.demo:
             self.log("overlay_capture_exclusion", windows=self.host.capture_exclusions,
@@ -137,6 +138,11 @@ class DebugApp:
                 self.arena_updates = start_data_updates(self.stop, self.log)
             except Exception as error:
                 self.log("arena_data_updates_error", error_type=type(error).__name__)
+            try:   # Arena item sets: own UIDs, only during Arena games; the Mayhem importer is untouched
+                from tools.arena.overlay import start_item_sets
+                self.arena_item_sets = start_item_sets(self.stop, self.log)
+            except Exception as error:
+                self.log("arena_item_sets_error", error_type=type(error).__name__)
         self.hotkey_retry_at = time.monotonic()+2
         self.hotkey_error = len(self.hotkeys.registered) != 2
         if self.hotkey_error:

@@ -7,9 +7,15 @@ from pathlib import Path
 import re
 import ssl
 import subprocess
+import threading
 import urllib.error
 import urllib.request
 from tools.system_process import run as run_system
+
+
+# Held by every writer of the client's item set collection (Mayhem and Arena) from the first read
+# to the verification, so one whole-collection PUT never drops sets the other just wrote.
+COLLECTION_LOCK = threading.RLock()
 
 
 class ClientUnavailable(RuntimeError):

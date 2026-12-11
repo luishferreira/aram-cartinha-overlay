@@ -229,14 +229,25 @@ Observações, não conclusões:
 - A Blitz publica `tier` e `tier_filtered` por item. Os dois ficam guardados como publicados; o painel ordena por `tier`, e o sentido da escala segue a confirmar, como nas cartas.
 - O agrupamento da build recomendada do ArenaSweats é editorial da fonte: mostrar como "recomendada pelo ArenaSweats", sem tratar como prova.
 
-### Arsenal: não importar na v1
+### Arsenal (implementado em 10/12/2026)
 
-No catálogo do cliente instalado (10/12/2026), as versões de Arena dos itens vêm com `displayInItemSets: false`. Exemplos: `223089` Rabadon, `223020` Sapatos do Feiticeiro e o prismático `447113`. Os itens `3089`, de Summoner's Rift, vêm com `true`. Além disso, os prismáticos são escolhidos numa oferta e não comprados na loja. Por isso:
-- a v1 **não grava conjuntos de itens** na Arena. O importador do Mayhem (`tools/items/`) continua só com a fila 2400 e não ganha nenhum ramo de Arena;
-- trocar `22xxxx` pelo ID de Summoner's Rift seria correspondência por prefixo, o que as regras proíbem;
-- a marca `displayInItemSets: false` não prova nada sozinha: a build do Mayhem que já importamos tem 4 itens com ela (por exemplo `124011` e `771001`), e ninguém conferiu se eles aparecem;
-- teste em andamento (10/12/2026): `data/local/arena-qa/itemset_probe.py` gravou no cliente três conjuntos para todos os campeões. A tem itens de Arena no mapa 30, B os mesmos itens em todos os mapas e C itens normais no mapa 30, como controle. Backup em `data/local/arena-qa/itemset-probe/`; para tirar, `itemset_probe.py remove`;
-- a confirmar numa partida real: se a loja da Arena mostra algum conjunto de itens (mapa 30). Se mostrar, a importação vira um módulo próprio em `tools/arena/`, com UIDs, backup e verificação próprios. Ela não reaproveitaria o `Importer` do Mayhem por parâmetro.
+Teste no cliente (10/12/2026, fila 1750 "Arena 3x6", `CHERRY`, mapa 30): a loja da Arena só mostra conjuntos de itens para **todos os mapas** (`associatedMaps: []`). Conjuntos presos ao mapa 30 não aparecem, nem com itens normais. Os itens de Arena (`22xxxx`, que vêm com `displayInItemSets: false`) aparecem no conjunto e dá para comprar. O teste usou `data/local/arena-qa/itemset_probe.py`; os conjuntos de teste já foram removidos, com backup.
+
+Por isso a importação é um módulo próprio, `tools/arena/item_sets.py`. Ele não usa o `Importer` do Mayhem e só reaproveita o cliente HTTP local (`tools.items.lcu`):
+- **Quando:** grava na seleção de campeão da Arena (com o campeão estável por 0,8 s). Mantém em `GameStart`, `InProgress` e `Reconnect` da Arena. Remove assim que o cliente está em qualquer outra fase ou fila. Como os conjuntos valem para todos os mapas, isso evita que apareçam no Mayhem. Se o app fechar no meio da partida, a remoção acontece na próxima abertura, fora da Arena.
+- **O quê:** três conjuntos fixos para o campeão (UIDs próprios), um por fonte e na ordem OP.GG, ArenaSweats e Blitz. Só entram itens de loja: botas e lendários, como as fontes atestam. Os prismáticos ficam fora, porque vêm de ofertas. Cada fonte usa a própria ordem e métrica, sem misturar:
+  - OP.GG: os 3 núcleos mais jogados (com o número de jogos), as botas, e "Mais comprados" (`last_items`, até 8, sem repetir);
+  - ArenaSweats: a build recomendada, as botas recomendadas e os lendários na ordem da lista dele (com os tiers);
+  - Blitz: as 3 botas e os 8 lendários de maior `pick_rate`.
+- Itens que o cliente instalado não conhece ficam fora. Uma fonte sem itens de loja não ganha conjunto.
+- **Segurança:** a mesma do Mayhem. Há backup antes de cada escrita (`<usuário>/arena-item-sets/backups/`, os 30 mais novos) e checagem de escrita concorrente. Depois de gravar, o módulo confere que os conjuntos de outros apps e os do Mayhem ficaram iguais. O importador do Mayhem preserva os conjuntos de Arena, porque não são dele.
+- **Dados:** precisa de um pacote de Arena de esquema 2 (com itens). Com um pacote de esquema 1, não grava nada e registra `no_item_data`.
+- **Concorrência:** os dois escritores, Mayhem e Arena, seguram `tools.items.lcu.COLLECTION_LOCK` da primeira leitura à verificação. Com a sessão ilegível numa fase de jogo, nada é removido, para não perder os conjuntos no meio da partida por uma falha momentânea da API.
+- **Riscos aceitos:**
+  - Com o app fechado ou travado durante a Arena, os conjuntos "Arena · …" ficam no cliente e aparecem para aquele campeão em outras filas, até o app abrir de novo fora da Arena. O desinstalador não limpa nada.
+  - Uma troca de campeão nos últimos ~2 s da seleção fica sem arsenal, porque o novo só é lido na seleção.
+  - Se outro app regravar a coleção depois da nossa verificação, os conjuntos somem até a próxima seleção.
+  - Não há restauração automática: os backups servem para reverter à mão.
 
 ### Pipeline e pacote
 
@@ -288,8 +299,14 @@ No catálogo do cliente instalado (10/12/2026), as versões de Arena dos itens v
   - OP.GG: 3 núcleos mais jogados, botas e prismáticos;
   - Blitz: por `tier` e colocação média, nos grupos atestados (prismáticos, botas, outros e "sem grupo");
   - ArenaSweats: build recomendada, depois prismáticos "early/late" e botas.
-- Cada linha mostra ícone, nome e as métricas da própria fonte. Cabe na mesma largura do painel atual.
+- Cada linha mostra nome e as métricas da própria fonte. Cabe na mesma largura do painel atual. Os ícones ficam para depois, como na aba Cartas.
 - As etiquetas das cartas e a leitura das ofertas não mudam.
+- **Implementado em 10/12/2026** (`panel.best_items`; abas "Cartas | Itens" no `ArenaPanel`; clicar no nome da aba troca). Até 4 linhas por grupo:
+  - OP.GG: os 3 núcleos de maior `play`, as botas e os prismáticos, na ordem da lista. O selo é o 1º lugar (`first_place/play`), a mesma derivação do launcher. O detalhe mostra o `pick_rate` e os jogos.
+  - ArenaSweats: a build recomendada (só a célula `recommended:core`) e os prismáticos e as botas na ordem da página. O selo é o tier. O detalhe mostra a média, o top 3, os jogos e a fase ("cedo"/"tarde", de `early`/`late`).
+  - Blitz: por `tier` e depois colocação média, em prismáticos, botas e lendários, como as outras fontes atestam. Itens sem grupo ou em conflito ficam à parte, em "Sem grupo" (até 2). Em 10/12 eram a Espátula Dourada e o Analisador Arcano.
+  - Os itens genéricos da Bigorna (por exemplo "Item Lendário de Mago") aparecem como publicados; dá para comprá-los na loja da Arena.
+  - Com pacote de esquema 1: "Este pacote de dados ainda não tem builds."
 
 ### Isolamento
 
