@@ -1,4 +1,4 @@
-Aram Cartinha Overlay — versão beta 0.1.0-beta.10
+Aram Cartinha Overlay — versão beta 0.1.0-beta.11
 
 INSTALAÇÃO
 Execute o Setup para instalar no seu usuário, ou extraia a pasta inteira do ZIP
