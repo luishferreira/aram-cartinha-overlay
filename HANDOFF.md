@@ -40,7 +40,9 @@ Testes (10/12/2026, commit 67e7b29), liberados pelo usuário:
 - Self-test da beta.6 ok (`data/local/launcher-qa/release-beta6-self-test.json`). O pacote de Arena embutido abre verificado.
 - A confirmar: o commit b419752 reescreveu `test_spec_overlay_redesign.py` junto com o código (cobertura fora do cabeçalho); falta uma revisão independente do test-writer.
 
-**Ofertas de itens na tela de cartas (11/12, não commitada):** na Arena, a oferta de itens prismáticos e lendários em cartas passa a ser lida e a ganhar uma etiqueta por fonte, como as cartas. Os itens entraram no índice de nomes com ID `item:<id>`, e as linhas vêm de `panel.item_offer_rows`.
+Release **v0.1.0-beta.11** (11/12/2026): ofertas de itens na tela de cartas da Arena (5d85a8c; versão bce30b6; tag no origin). A suíte completa deu 2166 testes, ok, 8 pulados; o self-test ficou ok (`data/local/launcher-qa/release-beta11-self-test.json`).
+
+**Ofertas de itens na tela de cartas (11/12, commitada em 5d85a8c):** na Arena, a oferta de itens prismáticos e lendários em cartas passa a ser lida e a ganhar uma etiqueta por fonte, como as cartas. Os itens entraram no índice de nomes com ID `item:<id>`, e as linhas vêm de `panel.item_offer_rows`.
 - Validado com as ofertas reais dos logs da beta.9: 10 de 16 lidas.
 - A regra de sufixo tira só dois itens do índice: 4011 Espada da Alvorada Florescente e 228002 Chapéu Mágico de Wooglet. São recompensas de carta, então não aparecem como oferta.
 - A etiqueta ficou com 350 px e a coluna do selo com 5 caracteres; a mais larga medida foi de 347 px.
