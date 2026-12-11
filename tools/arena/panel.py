@@ -64,15 +64,18 @@ def describe(source, metrics):
 
 
 def offer_rows(runtime, champion_id, augment_ids):
-    """Per offered card, one line per source in a fixed order: (source label, badge, detail).
+    """Per offered card or item, one line per source in a fixed order: (source label, badge, detail).
+    Item offers ('item:<id>', see `item_offer_rows`) use the item lists of each source.
 
     '—' says why there is no value: 'não listada' when the source covers the champion but does
     not list the card, 'sem dados do campeão' when the source does not cover the champion.
     Never a zero and never a verdict.
     """
+    items = [i for i in augment_ids if offered_item(i) is not None]
+    augment_ids = [i for i in augment_ids if offered_item(i) is None]
     covered = set(runtime.sources_for(champion_id)) if champion_id is not None else set()
-    cards = runtime.augments(champion_id, augment_ids) if covered else {}
-    out = {}
+    cards = runtime.augments(champion_id, augment_ids) if covered and augment_ids else {}
+    out = item_offer_rows(runtime, champion_id, items) if items else {}
     for gid in augment_ids:
         sources = (cards.get(gid) or {}).get('sources') or {}
         out[gid] = [(SOURCE_LABELS[s], *describe(s, sources[s])) if s in sources
@@ -136,9 +139,9 @@ def opgg_row(entry, language):
             'detail': f'1º lugar · pick {percent(value(m, "pick_rate"))} · {count(value(m, "play"))} jogos'}
 
 
-def arenasweats_row(entry, language):
+def arenasweats_row(entry, language, with_when=True):
     m = entry['metrics']
-    when = value(m, 'when')
+    when = value(m, 'when') if with_when else None
     return {'name': entry_names(entry, language), 'badge': value(m, 'tier') or '—',
             'detail': (f'média {value(m, "avg_place"):.2f}'.replace('.', ',') if value(m, 'avg_place') is not None else 'média —')
             + f' · top 3 {percent(value(m, "top_3_percent"))} · {count(value(m, "games"))} jogos'
@@ -200,3 +203,68 @@ def best_items(runtime, champion_id, source, rows=ITEM_ROWS, language='pt'):
     groups = ITEM_VIEWS[source](entries, language, rows) if entries else []
     return {'source': source, 'label': SOURCE_LABELS[source], 'has_items': has_items,
             'covered': any(rows for _, rows in groups), 'groups': groups}
+
+
+# Item offers (prismatic and legendary picks on the card screen): one line per source, like cards.
+ITEM_PREFIX = 'item:'
+OPGG_SINGLE = ('prism_items', 'boots', 'last_items')   # OP.GG lists with one item per entry
+
+
+def item_offer_id(game_id):
+    return f'{ITEM_PREFIX}{int(game_id)}'
+
+
+def offered_item(card_id):
+    """Game id of an item offer id ('item:<id>'), None for a card (augment) id."""
+    if isinstance(card_id, str) and card_id.startswith(ITEM_PREFIX):
+        return int(card_id[len(ITEM_PREFIX):])
+    return None
+
+
+OPGG_LIST_LABELS = {'prism_items': 'prismát.', 'boots': 'botas', 'last_items': 'último'}
+
+
+def item_tag(source, entry):
+    """(badge, detail) of one single-item entry: the Items tab text (without ArenaSweats' band). OP.GG says which
+    list the numbers come from, since each list has its own denominator."""
+    if source == 'opgg':
+        m = entry['metrics']
+        return (percent(first_place(m)), f'1º · {OPGG_LIST_LABELS.get(entry["list"], entry["list"])}'
+                f' · pick {percent(value(m, "pick_rate"))} · {count(value(m, "play"))} jogos')
+    # The offer tag has no room for ArenaSweats' early/late band; the Items tab shows it.
+    row = arenasweats_row(entry, 'pt', with_when=False) if source == 'arenasweats' else blitz_row(entry, 'pt')
+    return row['badge'], row['detail']
+
+
+def item_entry(source, entries, game_id):
+    """The source's single-item entry for this item: OP.GG prismatics, boots, then last items;
+    ArenaSweats its item lists; Blitz its list. None when the source does not list it."""
+    def single(e):
+        return len(e['items']) == 1 and e['items'][0]['game_id'] == game_id
+    if source == 'opgg':
+        for name in OPGG_SINGLE:
+            found = [e for e in ordered(entries, name) if single(e)]
+            if found:
+                return found[0]
+        return None
+    lists = [e for e in entries if single(e) and (source != 'arenasweats' or e['list'].startswith('item-list:'))]
+    return lists[0] if lists else None
+
+
+def item_offer_rows(runtime, champion_id, item_ids):
+    """{offer id: [(source label, badge, detail)]} for offered items; same '—' reasons as cards."""
+    has_items = bool(getattr(runtime, 'has_items', False))
+    entries = {s: runtime.champion_items(champion_id, s) for s in SOURCES} if has_items and champion_id is not None else {}
+    out = {}
+    for card_id in item_ids:
+        gid, rows = offered_item(card_id), []
+        for source in SOURCES:
+            listed_entries = entries.get(source) or []
+            entry = item_entry(source, listed_entries, gid) if listed_entries else None
+            if entry:
+                rows.append((SOURCE_LABELS[source], *item_tag(source, entry)))
+            else:
+                rows.append((SOURCE_LABELS[source], '—', 'não listado' if listed_entries
+                             else 'sem dados do campeão' if has_items else 'pacote sem builds'))
+        out[card_id] = rows
+    return out

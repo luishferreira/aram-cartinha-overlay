@@ -153,6 +153,15 @@ class ArenaRuntime:
                                        "WHERE augment_id LIKE 'arena-augment:game:%' AND game_id IS NOT NULL "
                                        "ORDER BY game_id").fetchall()
 
+    def item_names(self):
+        """[(game id, name_en, name_pt)] of every item in the pack (empty without items)."""
+        if not self.has_items:
+            return []
+        # Only the game namespace, as with the cards: a source-namespaced item is never read on screen.
+        return self.connection.execute("SELECT game_id, name_en, name_pt FROM items "
+                                       "WHERE item_id LIKE 'item:game:%' AND game_id IS NOT NULL "
+                                       "ORDER BY game_id").fetchall()
+
     def champion_cards(self, champion, source):
         """Every card one source lists for the champion, same shape as `augments`."""
         key = self._champion_key(champion)

@@ -300,7 +300,7 @@ Por isso a importação é um módulo próprio, `tools/arena/item_sets.py`. Ele 
   - Blitz: por `tier` e colocação média, nos grupos atestados (prismáticos, botas, outros e "sem grupo");
   - ArenaSweats: build recomendada, depois prismáticos "early/late" e botas.
 - Cada linha mostra nome e as métricas da própria fonte. Cabe na mesma largura do painel atual. Os ícones ficam para depois, como na aba Cartas.
-- As etiquetas das cartas e a leitura das ofertas não mudam.
+- As etiquetas das cartas não mudam; a leitura das ofertas passou a incluir itens (abaixo, "Ofertas de itens").
 - **Implementado em 10/12/2026** (`panel.best_items`; abas "Cartas | Itens" no `ArenaPanel`; clicar no nome da aba troca). Até 4 linhas por grupo:
   - OP.GG: os 3 núcleos de maior `play`, as botas e os prismáticos, na ordem da lista. O selo é o 1º lugar (`first_place/play`), a mesma derivação do launcher. O detalhe mostra o `pick_rate` e os jogos.
   - ArenaSweats: a build recomendada (só a célula `recommended:core`) e os prismáticos e as botas na ordem da página. O selo é o tier. O detalhe mostra a média, o top 3, os jogos e a fase ("cedo"/"tarde", de `early`/`late`).
@@ -353,3 +353,17 @@ Na primeira partida real, só uma oferta prismática foi lida. A tela de cartas 
 - `tools/live/visual_evidence.py` tem `arena_card_state`, com os pontos 462, 817 e 1171. É usado só quando o coletor já sabe que a partida é de Arena (`panel_layout(..., arena=True)`). Se ele não acha nada, a regra do Mayhem ainda é tentada. Com `arena=False` nada muda.
 - A primitiva fica em `tools/live` porque usa o mesmo quadro capturado. Ela não importa `tools.arena` nem lê dados de Arena.
 - A confirmar: carta com o mouse em cima (no Mayhem, a caixa de descrição cobre as bordas de baixo). No replay, a oferta de itens foi detectada com o cursor na tela, mas ainda falta um quadro com hover explícito.
+
+## Ofertas de itens na tela de cartas (11/12/2026)
+
+Na Arena, os itens prismáticos e lendários também são oferecidos em cartas, na mesma tela. Os logs da beta.9 mostram que o OCR já lia os títulos ("Regicídio", "Glacieterno", "Dança da Morte"), mas eles ficavam sem leitura porque o índice só tinha cartas.
+- **Índice:** com pacote de esquema 2, `offer_names` também inclui os itens do pacote (só `item:game:`, nomes PT-BR e inglês). O ID de oferta é `'item:<game id>'`, para nunca coincidir com o número de uma carta; os logs `arena_offer` passam a misturar IDs inteiros (cartas) e de texto (itens). Com pacote de esquema 1, nenhum item é lido.
+- **Colisões:** no pacote publicado (c3f6206e) não há nome repetido entre itens nem nome de item igual ao de uma carta. Um nome de item que é o fim do nome de uma carta (por exemplo "Espada da Alvorada Florescente" em "Aprimorar Espada da Alvorada Florescente") fica fora do índice, para que um título de carta quebrado em duas linhas continue sendo lido como a carta.
+- **Etiqueta:** uma linha por fonte, com o mesmo texto da aba Itens. A etiqueta não mostra a faixa cedo/tarde do ArenaSweats, porque não cabe; a aba Itens mostra.
+  - OP.GG: primeira lista em que o item aparece sozinho, nesta ordem: `prism_items`, `boots`, `last_items`. O selo é o 1º lugar (`first_place/play`), e o detalhe diz de qual lista veio, porque cada lista tem o próprio denominador.
+  - ArenaSweats: só as listas `item-list:*`, nunca as `recommended:*`. O selo é o tier.
+  - Blitz: a lista `items`. O selo é o tier.
+  - O "—" vem com o motivo: "não listado", "sem dados do campeão" ou "pacote sem builds".
+- **Largura:** a etiqueta passou de 340 para 350 px, o máximo sem encostar na vizinha (os centros das cartas ficam a 355 px). A coluna do selo foi de 6 para 5 caracteres. Medido com todas as cartas e todos os itens de 7 campeões: no máximo 347 px. Antes, as cartas da Blitz com mais de 10 mil jogos já passavam de 340.
+- **Medição:** das 16 ofertas sem leitura nos logs da beta.9, 10 agora são lidas. As 6 restantes são Bigornas de atributo ("Fragmento de…"), cartas com texto de efeito e quadros de transição.
+

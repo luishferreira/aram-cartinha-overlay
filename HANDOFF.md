@@ -40,6 +40,13 @@ Testes (10/12/2026, commit 67e7b29), liberados pelo usuário:
 - Self-test da beta.6 ok (`data/local/launcher-qa/release-beta6-self-test.json`). O pacote de Arena embutido abre verificado.
 - A confirmar: o commit b419752 reescreveu `test_spec_overlay_redesign.py` junto com o código (cobertura fora do cabeçalho); falta uma revisão independente do test-writer.
 
+**Ofertas de itens na tela de cartas (11/12, não commitada):** na Arena, a oferta de itens prismáticos e lendários em cartas passa a ser lida e a ganhar uma etiqueta por fonte, como as cartas. Os itens entraram no índice de nomes com ID `item:<id>`, e as linhas vêm de `panel.item_offer_rows`.
+- Validado com as ofertas reais dos logs da beta.9: 10 de 16 lidas.
+- A regra de sufixo tira só dois itens do índice: 4011 Espada da Alvorada Florescente e 228002 Chapéu Mágico de Wooglet. São recompensas de carta, então não aparecem como oferta.
+- A etiqueta ficou com 350 px e a coluna do selo com 5 caracteres; a mais larga medida foi de 347 px.
+- O rules-reviewer foi aplicado. O test-writer criou `tests/test_spec_arena_item_offers.py` (39 testes) e todos os testes de Arena passam. Detalhes em `docs/arena/design.md`, "Ofertas de itens".
+- Ideia do usuário em aberto: apagar o selo de tier quando a amostra é pequena (corte nosso, por exemplo menos de 100 jogos, a decidir).
+
 Release **v0.1.0-beta.10** (11/12/2026): aba Itens no painel TAB da Arena e arsenais de Arena (2325bdb; versão 68b0dcb; tag no origin).
 - A suíte completa (test-runner) deu 2127 testes, 0 falhas e 8 pulados: 6 de janela e 2 de atalhos, que o app instalado segurava. O self-test ficou ok (`data/local/launcher-qa/release-beta10-self-test.json`), e `item_sets`/`panel`/`overlay` estão no PYZ.
 - O build embute o pacote de Arena c2f6c398 (esquema 1); o app baixa o c3f6206e (esquema 2) pelo canal.

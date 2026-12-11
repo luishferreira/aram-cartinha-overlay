@@ -7,8 +7,9 @@ the source name cycles the source (an ordinary click on our own window; no input
 or injected). Without a pack, the panel says there is no Arena data.
 
 Card offers use the same screen and positions as Mayhem's three-card offer; the host's
-collector reads the titles against `offer_names` (only Arena cards) and passes the card ids and
-slot centers here. Each card gets one line per source, never a combined value.
+collector reads the titles against `offer_names` (only Arena cards and, with a schema 2 pack, the
+Arena items offered on the same cards) and passes the ids and slot centers here. Each card or
+item gets one line per source, never a combined value.
 
 It is also the shell's single entry to the Arena data channel (`runtime_root`,
 `start_data_updates`, see tools/arena/channel.py), so the seam stays mode + overlay.
@@ -21,7 +22,7 @@ from .runtime_reader import ArenaRuntime
 
 WIDTH = 330
 PER_RARITY = 4
-TAG_WIDTH = 340
+TAG_WIDTH = 350     # card centers are 355 px apart: the widest that never touches a neighbor
 TAG_Y = 108          # same height as the Mayhem card headers
 
 
@@ -57,8 +58,10 @@ def start_item_sets(stop, log):
 
 
 def offer_names(normalize, root=None):
-    """OCR name index of the Arena cards, {normalized name: {id: name}}, PT-BR and English names
-    from the Arena pack; None without a pack. `normalize` is the reader's own normalization.
+    """OCR name index of the Arena cards and items, {normalized name: {id: name}}, PT-BR and English
+    names from the Arena pack; None without a pack. `normalize` is the reader's own normalization.
+    Items are keyed 'item:<game id>'. An item name that ends a card name (e.g. "Aprimorar Espada da
+    Alvorada Florescente") is left out, so a card title split over two lines still reads as the card.
 
     Built from the Arena set only, so a Mayhem variant with the same name is never read on an
     Arena offer. Two Arena ids with the same name stay together and the reader reports ambiguity.
@@ -67,14 +70,23 @@ def offer_names(normalize, root=None):
     if runtime is None:
         return None
     try:
-        rows = runtime.augment_names()
+        cards = runtime.augment_names()
+        # Item offers (prismatic and legendary picks) use the same cards; their ids are
+        # 'item:<game id>' so an item never meets a card with the same number.
+        items = [(panel.item_offer_id(gid), en, pt) for gid, en, pt in runtime.item_names()]
     finally:
         runtime.close()
     out = {}
-    for gid, name_en, name_pt in rows:
+    for gid, name_en, name_pt in cards:
         for name in (name_pt, name_en):
             if name and normalize(name):
                 out.setdefault(normalize(name), {})[gid] = name
+    card_names = set(out)
+    for gid, name_en, name_pt in items:
+        for name in (name_pt, name_en):
+            key = normalize(name) if name else ''
+            if key and not any(c != key and c.endswith(key) for c in card_names):
+                out.setdefault(key, {})[gid] = name
     return out
 
 
@@ -233,7 +245,7 @@ class ArenaPanel:
             self.tk.Label(line, text=label, fg=theme.MUTED, bg=theme.BG, width=11, anchor='w',
                           font=(theme.TEXT_FONT, 9)).pack(side='left')
             color = theme.TIER.get(str(badge)[:1], theme.TEXT) if badge != '—' else theme.MUTED
-            self.tk.Label(line, text=badge, fg=color, bg=theme.BG, width=6, anchor='w',
+            self.tk.Label(line, text=badge, fg=color, bg=theme.BG, width=5, anchor='w',
                           font=(theme.NUMBER_FONT, 10, 'bold')).pack(side='left')
             self.tk.Label(line, text=detail, fg=theme.MUTED, bg=theme.BG, anchor='w',
                           font=(theme.TEXT_FONT, 9)).pack(side='left')
