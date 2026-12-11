@@ -40,7 +40,13 @@ Testes (10/12/2026, commit 67e7b29), liberados pelo usuário:
 - Self-test da beta.6 ok (`data/local/launcher-qa/release-beta6-self-test.json`). O pacote de Arena embutido abre verificado.
 - A confirmar: o commit b419752 reescreveu `test_spec_overlay_redesign.py` junto com o código (cobertura fora do cabeçalho); falta uma revisão independente do test-writer.
 
-Release **v0.1.0-beta.9** (10/12/2026): a Arena passa a detectar ofertas de prata e ouro (815a407; versão c38ef2a; dublês de teste aab2d5d, tag no origin). Antes, as bordas das cartas da Arena ficavam alguns px fora dos pontos do Mayhem, e só o brilho das prismáticas passava.
+Release **v0.1.0-beta.10** (11/12/2026): aba Itens no painel TAB da Arena e arsenais de Arena (2325bdb; versão 68b0dcb; tag no origin).
+- A suíte completa (test-runner) deu 2127 testes, 0 falhas e 8 pulados: 6 de janela e 2 de atalhos, que o app instalado segurava. O self-test ficou ok (`data/local/launcher-qa/release-beta10-self-test.json`), e `item_sets`/`panel`/`overlay` estão no PYZ.
+- O build embute o pacote de Arena c2f6c398 (esquema 1); o app baixa o c3f6206e (esquema 2) pelo canal.
+- A nota da release avisa que os arsenais de Arena estão em teste. O primeiro teste real não importou, e o diagnóstico segue em segundo plano (`<scratch>/arena_sets_debug.py`). Ele roda num processo separado do app, então a `COLLECTION_LOCK` não vale entre os dois. Se ambos gravarem, a checagem de concorrência e a comparação de conteúdo evitam a perda de conjuntos.
+- Pendente: o spec do lado Mayhem da trava (`Importer.sync`/`restore` esperam a `COLLECTION_LOCK`), sugerido pelo test-runner.
+
+Anterior: release **v0.1.0-beta.9** (10/12/2026): a Arena passa a detectar ofertas de prata e ouro (815a407; versão c38ef2a; dublês de teste aab2d5d, tag no origin). Antes, as bordas das cartas da Arena ficavam alguns px fora dos pontos do Mayhem, e só o brilho das prismáticas passava.
 - Sem suíte completa e sem self-test, porque o usuário estava entrando em partida. Rodaram os testes sem janela da área (Arena, visual, ofertas e coletor): OK. A função nova está no PYZ.
 - Validado em dois replays 1080p do usuário (`Videos/obs/Replay 2026-12-10 19-41-11` e `20-00-33`): itens, bigorna de prata e cartas de ouro com estrela de nível. A estrela não muda a geometria. As únicas falhas eram quadros com a webcam do OBS sobre a carta 1.
 - Teste dos arsenais na Arena (fila nova 1750 "Arena 3x6", `CHERRY`, mapa 30): só aparece o conjunto com todos os mapas. Os conjuntos presos ao mapa 30 não aparecem. Os itens de Arena (22xxxx) aparecem e dá para comprar. Os conjuntos de teste já foram removidos, com backup em `data/local/arena-qa/itemset-probe/`.
