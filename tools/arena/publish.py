@@ -16,6 +16,10 @@ released before items) and schema 2 (cards + items). Each is compared with the n
 pack of its own schema; a schema 2 pack with no schema 2 published yet is compared on cards with
 the schema 1 pack, and its item gates are skipped once (recorded as `first_items`). Packs that
 pass are published even if the other fails; the report is ok only when all pass.
+
+A source can restart its samples without changing patch (Blitz on 12/12/2026: same 16.24, a
+third of the games). `--accept-drop <source>` accepts the row and champion drop of that source
+for one manual run, recorded in the check; presence, catalog and patch checks still hold.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -108,7 +112,7 @@ def newest_patch(patches):
 SOURCES = ('opgg', 'blitz', 'arenasweats')
 
 
-def gates(candidate, previous, first=False):
+def gates(candidate, previous, first=False, accept_drop=()):
     missing = [s for s in SOURCES if not candidate['rows'].get(s)]
     result = [check('sources_present', not missing, {'missing': missing})]
     if previous is None:
@@ -130,12 +134,10 @@ def gates(candidate, previous, first=False):
         # A source that moved to a newer patch restarts its samples (OP.GG lists only champions
         # with games in the version): fewer rows or champions then is expected, not a loss.
         # Recorded in the report; a source that vanished still fails ('sources_present').
-        moved = (old_patch.get(source) is not None and new_patch.get(source) is not None
-                 and new_patch[source] > old_patch[source])
-        detail = {'published': before, 'candidate': after, **({'relaxed': 'source patch advanced'} if moved else {})}
-        result.append(check(f'source_rows:{source}', moved or within(before - after, before, MAX_ROWS_DROP), detail))
-        result.append(check(f'no_champion_lost:{source}', moved or not lost,
-                            {'lost': lost, **({'relaxed': 'source patch advanced'} if moved else {})}))
+        result.append(drop_check(f'source_rows:{source}', within(before - after, before, MAX_ROWS_DROP),
+                                 {'published': before, 'candidate': after}, source, old_patch, new_patch, accept_drop))
+        result.append(drop_check(f'no_champion_lost:{source}', not lost, {'lost': lost},
+                                 source, old_patch, new_patch, accept_drop))
     gone = sorted(set(previous['augments']) - set(candidate['augments']))
     # Absence from a source does not prove a card was removed; a large drop blocks for review.
     result.append(check('augments_not_dropping', within(len(gone), len(previous['augments']), MAX_AUGMENT_DROP),
@@ -146,10 +148,20 @@ def gates(candidate, previous, first=False):
         result.append(check(f'source_not_older:{source}', ok,
                             {'published': before[source] and '.'.join(map(str, before[source])),
                              'candidate': after.get(source) and '.'.join(map(str, after[source]))}))
-    return result + item_gates(candidate, previous, old_patch, new_patch, first)
+    return result + item_gates(candidate, previous, old_patch, new_patch, first, accept_drop)
 
 
-def item_gates(candidate, previous, old_patch=None, new_patch=None, first=False):
+def drop_check(name, ok, detail, source, old_patch, new_patch, accept_drop):
+    """A drop of this source is expected when its patch advanced (always recorded), or accepted by a
+    manual --accept-drop (recorded only when the check would have failed without it)."""
+    if (old_patch.get(source) is not None and new_patch.get(source) is not None
+            and new_patch[source] > old_patch[source]):
+        return check(name, True, {**detail, 'relaxed': 'source patch advanced'})
+    if not ok and source in accept_drop:
+        return check(name, True, {**detail, 'relaxed': 'drop accepted (--accept-drop)'})
+    return check(name, ok, detail)
+
+def item_gates(candidate, previous, old_patch=None, new_patch=None, first=False, accept_drop=()):
     """Item gates of a schema 2 pack; none for a cards-only pack."""
     items = candidate.get('items')
     if items is None:
@@ -173,12 +185,10 @@ def item_gates(candidate, previous, old_patch=None, new_patch=None, first=False)
     for source, before in sorted(published['rows'].items()):
         after = items['rows'].get(source, 0)
         lost = sorted(set(published['champions'].get(source, [])) - set(items['champions'].get(source, [])))
-        moved = (old_patch.get(source) is not None and new_patch.get(source) is not None
-                 and new_patch[source] > old_patch[source])
-        relaxed = {'relaxed': 'source patch advanced'} if moved else {}
-        result.append(check(f'item_rows:{source}', moved or within(before - after, before, MAX_ROWS_DROP),
-                            {'published': before, 'candidate': after, **relaxed}))
-        result.append(check(f'no_champion_lost_items:{source}', moved or not lost, {'lost': lost, **relaxed}))
+        result.append(drop_check(f'item_rows:{source}', within(before - after, before, MAX_ROWS_DROP),
+                                 {'published': before, 'candidate': after}, source, old_patch, new_patch, accept_drop))
+        result.append(drop_check(f'no_champion_lost_items:{source}', not lost, {'lost': lost},
+                                 source, old_patch, new_patch, accept_drop))
     return result
 
 
@@ -282,7 +292,7 @@ def generation_folder(generation, runtime_root):
 
 
 def run(generation=None, runtime_root=RUNTIME, publish=False, fetcher=None, github=None, now=None, first=False,
-        work=None):
+        work=None, accept_drop=()):
     """Check and publish one generation or a list (the schema 1 and 2 packs of one research run)."""
     fetcher = fetcher or default_fetch
     generations = generation if isinstance(generation, (list, tuple)) else [generation]
@@ -303,7 +313,7 @@ def run(generation=None, runtime_root=RUNTIME, publish=False, fetcher=None, gith
             if schema not in previous_by_schema:
                 previous_by_schema[schema] = previous_pack(index, Path(scratch) / f'previous-{schema}', fetcher, schema)
             previous = previous_by_schema[schema]
-            checks = gates(candidate, previous, first)
+            checks = gates(candidate, previous, first, accept_drop)
             packs.append({'generation': manifest['generation'], 'schema': schema, 'zip': str(zip_path),
                           'manifest': manifest, 'zip_path': zip_path,
                           'candidate': {k: candidate[k] for k in ('created_at', 'rows', 'patches')},
@@ -345,9 +355,12 @@ def main(argv=None):
     parser.add_argument('--runtime', type=Path, default=RUNTIME)
     parser.add_argument('--publish', action='store_true', help='Upload when every check passes')
     parser.add_argument('--first', action='store_true', help='Very first publication only')
+    parser.add_argument('--accept-drop', action='append', choices=SOURCES, default=[],
+                        help='Accept a row/champion drop of this source once (manual run)')
     parser.add_argument('--report', type=Path)
     args = parser.parse_args(argv)
-    report = run(args.generation or None, args.runtime, args.publish, first=args.first)
+    report = run(args.generation or None, args.runtime, args.publish, first=args.first,
+                 accept_drop=tuple(args.accept_drop))
     path = args.report or ROOT / 'data/local/arena-publish' / f'{report["generation"]}.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')

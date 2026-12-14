@@ -173,6 +173,7 @@ python -m tools.arena.runtime status
     - mais de 10% das cartas somem;
     - o patch de uma fonte volta no tempo.
   - **Patch novo:** quando o patch de uma fonte avança, perda de linhas ou campeões dessa fonte é esperada (a OP.GG só lista campeões com jogos na versão). O gate passa e registra `relaxed`. Patch desconhecido não bloqueia.
+  - **Amostra recomeçada no mesmo patch** (Blitz em 12/12/2026: mesmo 16.24, um terço dos jogos): o gate bloqueia até um dispatch manual com `accept_drop`. Só quedas de linhas e de campeões daquela fonte passam, registradas como `relaxed` quando o check teria falhado.
   - **Conteúdo igual** ao publicado: não publica.
   - **Ordem:** zip, depois índice, depois remoção dos pacotes com mais de 14 dias.
 - **Job diário** (`python -m tools.arena.daily`): coleta, pesquisa, runtime e publicação, sem ativar nada no checkout.
@@ -181,6 +182,7 @@ python -m tools.arena.runtime status
 - **Operação manual:**
   - **Primeira publicação:** dispatch com `first`.
   - **Mudança de `SCHEMA_VERSION` do runtime:** o publicado deixa de ser comparável, então também exige dispatch com `first`.
+  - **Fonte que recomeçou a amostra:** dispatch com `accept_drop: <fonte>` (CLI: `--accept-drop`). Vale para os pacotes daquela execução (schema 1 e 2) e não persiste; o agendado nunca usa.
 - **A confirmar:** se as três fontes respondem a partir dos runners do GitHub; nada foi publicado ainda.
 
 ## Painel de Arena (fase 4, sem OCR)

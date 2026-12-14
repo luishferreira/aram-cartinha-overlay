@@ -18,6 +18,11 @@ on:
         description: First publication only (nothing published to compare with)
         type: boolean
         default: false
+      accept_drop:
+        description: Accept a row/champion drop of one source once (a source that restarted its samples)
+        type: choice
+        options: [none, opgg, blitz, arenasweats]
+        default: none
 
 permissions:
   contents: write   # the arena-data-latest release of this repository
@@ -48,10 +53,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
           FIRST: ${{ github.event_name == 'workflow_dispatch' && inputs.first }}
+          ACCEPT_DROP: ${{ github.event_name == 'workflow_dispatch' && inputs.accept_drop || 'none' }}
         run: |
           flags=""
           if [ "$PUBLISH" = "true" ]; then flags="$flags --publish"; fi
           if [ "$FIRST" = "true" ]; then flags="$flags --first"; fi
+          if [ "$ACCEPT_DROP" != "none" ]; then flags="$flags --accept-drop $ACCEPT_DROP"; fi
           python -m tools.arena.daily --resume $flags
       - name: Summary
         if: always()

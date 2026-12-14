@@ -83,7 +83,7 @@ Após revisar as fontes e os IDs, atualizar os registros derivados de caminhos/c
 
 Para as coletas públicas/MCP, instalar `requirements-data.txt` no ambiente de desenvolvimento. A chave ARAMGG entra por `--key-prompt` e nunca deve entrar em comandos, arquivos ou logs. `research/collect_aramgg_api.py --output <intake>/research/aramgg-api --key-prompt --sync-champions` mantém a coleta isolada.
 
-Renovar também `tools/data/collect_aramkit_conditionals.py --input-root <intake>` e executar `tools/data/refresh_item_references.py --input-root <intake> --source <arammayhem|opgg|lemonnation>` para cada fonte. As páginas do arammayhem atualizam itens e recomendações por raridade para todos os campeões. Aliases usam os vínculos revisados e os slugs publicados; não usar aproximação de nomes.
+Renovar também `tools/data/collect_aramkit_conditionals.py --input-root <intake>` e executar `tools/data/refresh_item_references.py --input-root <intake> --source <arammayhem|opgg|lemonnation>` para cada fonte. Uma página da OP.GG do campeão sem nenhuma tabela de itens (Yorick desde 12/12/2026) conta como sem dado da OP.GG para ele e fica em `without_tables` na cobertura; mais de 5% dos campeões assim falha a etapa. As páginas do arammayhem atualizam itens e recomendações por raridade para todos os campeões. Aliases usam os vínculos revisados e os slugs publicados; não usar aproximação de nomes.
 
 Construir o SQLite em `<intake>/data/pipeline`, usando `--baseline-output data/pipeline`, e executar `tools/data/derive_patch_candidate.py --input-root <intake>`. Esse passo verifica a pesquisa, gera registro de caminhos, classificador, arsenais e pacote compacto no intake. Não ativa o projeto nem o aplicativo instalado; a promoção e o teste em partida continuam explícitos.
 

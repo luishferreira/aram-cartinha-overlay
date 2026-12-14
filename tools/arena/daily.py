@@ -36,7 +36,8 @@ def save(record, folder=RECORD):
     (folder / 'latest.json').write_text(text, encoding='utf-8')
 
 
-def run(round_name=None, publish_pack=False, first=False, steps=None, record_folder=RECORD, build_only=False):
+def run(round_name=None, publish_pack=False, first=False, steps=None, record_folder=RECORD, build_only=False,
+        accept_drop=()):
     """steps: injectable (acquire, research, runtime, publish) for tests.
 
     build_only stops after the runtime build (ok=True, stage 'built'): the CI collects without the
@@ -71,7 +72,8 @@ def run(round_name=None, publish_pack=False, first=False, steps=None, record_fol
             record.update(stage='built', ok=True)
             return record
         record['stage'] = 'publish'
-        report = steps['publish'](generations, publish=publish_pack, first=first)
+        report = steps['publish'](generations, publish=publish_pack, first=first,
+                                  **({'accept_drop': tuple(accept_drop)} if accept_drop else {}))
         record['checks'] = report['checks']
         record['unchanged'] = report.get('unchanged', False)
         record['published'] = report['published']
@@ -87,7 +89,7 @@ def run(round_name=None, publish_pack=False, first=False, steps=None, record_fol
         save(record, record_folder)
 
 
-def resume(publish_pack=False, first=False, publish_step=None, record_folder=RECORD):
+def resume(publish_pack=False, first=False, publish_step=None, record_folder=RECORD, accept_drop=()):
     """Publish the generation a `build_only` run left; anything else stays unpublished."""
     publish_step = publish_step or publish.run
     path = Path(record_folder) / 'latest.json'
@@ -98,7 +100,8 @@ def resume(publish_pack=False, first=False, publish_step=None, record_folder=REC
         return record
     record.update(stage='publish', ok=False)
     try:
-        report = publish_step(record.get('generations') or record['generation'], publish=publish_pack, first=first)
+        report = publish_step(record.get('generations') or record['generation'], publish=publish_pack, first=first,
+                              **({'accept_drop': tuple(accept_drop)} if accept_drop else {}))
         record.update(checks=report['checks'], unchanged=report.get('unchanged', False),
                       published=report['published'], ok=report['ok'])
         if not report['ok']:
@@ -116,14 +119,17 @@ def main(argv=None):
     parser.add_argument('--round', help='Intake round name (default: daily-<UTC date>)')
     parser.add_argument('--publish', action='store_true', help='Publish when every check passes')
     parser.add_argument('--first', action='store_true', help='Very first publication only')
+    parser.add_argument('--accept-drop', action='append', choices=publish.SOURCES, default=[],
+                        help='Accept a row/champion drop of this source once (manual run)')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--build-only', action='store_true', help='Collect and build; publish later with --resume')
     mode.add_argument('--resume', action='store_true', help='Check/publish what --build-only left')
     args = parser.parse_args(argv)
     if args.resume:
-        record = resume(args.publish, args.first)
+        record = resume(args.publish, args.first, accept_drop=args.accept_drop)
     else:
-        record = run(args.round, args.publish, args.first, build_only=args.build_only)
+        record = run(args.round, args.publish, args.first, build_only=args.build_only,
+                     accept_drop=args.accept_drop)
     print(json.dumps({k: record.get(k) for k in ('round', 'stage', 'ok', 'published', 'unchanged',
                                                  'generations', 'stopped')}, ensure_ascii=False))
     return 0 if record['ok'] else 1

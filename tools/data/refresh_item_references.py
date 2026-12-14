@@ -18,6 +18,9 @@ from normalize_external_pages import clean
 from normalize_item_source_audit import arammayhem, opgg, lemon
 
 
+MAX_WITHOUT_TABLES=.05   # OP.GG champions allowed without an item table before the step fails
+
+
 def collect(root,source):
     root=Path(root).resolve()
     if (ROOT/'data/intake').resolve() not in root.parents:
@@ -46,7 +49,7 @@ def collect(root,source):
     else:
         old=json.loads((ROOT/'research/item-sources/2026-11-06/manifest.json').read_text('utf8'))
         urls=[u for u in old['records'] if u.startswith('https://lemonnation.gg/builds/') and '?build=' in u]
-    rows=[]; tiers=[]; unmatched=[]
+    rows=[]; tiers=[]; unmatched=[]; without_tables=[]
     for index,url in enumerate(urls,1):
         raw=archive.get(url);meta=archive.manifest['records'][url]
         origin={'file':(archive.out/meta['file']).relative_to(root).as_posix(),
@@ -55,7 +58,12 @@ def collect(root,source):
         row=(arammayhem(tree,url,origin,item_map,champions) if source=='arammayhem' else
              opgg(tree,url,origin) if source=='opgg' else lemon(tree,url,origin))
         if source=='opgg' and row['published_modes']!=['aram_mayhem']:
-            raise ValueError('Wrong or missing OP.GG mode: '+url)
+            # A real champion page (its query carries the patch) with no item table at all (Yorick
+            # since 12/12/2026) is "no OP.GG data" for that champion; the consumers already skip it.
+            # Another mode, or a page that is not the champion page (challenge, error), is an error.
+            if row['published_modes'] or row['groups'] or not row['patch']:
+                raise ValueError('Wrong or missing OP.GG mode: '+url)
+            without_tables.append(url)
         if source=='lemonnation':
             row['champion_id']=aliases.get(re.sub('[^a-z0-9]','',row['champion_key'].lower()))
             if row['champion_id'] is None:raise ValueError('Unknown editorial champion: '+url)
@@ -85,6 +93,10 @@ def collect(root,source):
                     'patch':row['patch'],'stats_date':row['data_date'],'origin':origin,'url':url})
         if index%20==0:print(f'{source} references: {index}/{len(urls)}',flush=True)
     if len(rows)!=len(urls):raise ValueError('Incomplete reference acquisition')
+    if len(without_tables)>MAX_WITHOUT_TABLES*len(urls):
+        # Many champions at once means the page changed, not a few champions without data.
+        raise ValueError(f'OP.GG item tables missing for {len(without_tables)} of {len(urls)} champions: '
+                         f'{without_tables[:8]}')
     if source=='arammayhem':
         write(folder/'unresolved-recommendations.json',unmatched)
         if unmatched:raise ValueError(f'Unresolved recommendation identities: {unmatched[:8]}')
@@ -92,7 +104,8 @@ def collect(root,source):
         write(root/'research/external-pages-normalized.json',tiers)
     write(folder/'normalized'/f'{source}.json',{'schema':'item-source-research-1','metric_unit':'proportion','records':rows})
     report={'source':source,'pages':len(rows),'patches':dict(Counter(r['patch'] for r in rows)),
-            'recommendations':len(tiers),'complete':True}
+            'recommendations':len(tiers),'complete':True,
+            **({'without_tables':without_tables} if source=='opgg' else {})}
     write(folder/f'{source}-coverage.json',report)
     return report
 
