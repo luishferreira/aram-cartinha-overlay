@@ -83,6 +83,8 @@ A verificação confere hashes, presença dos datasets e contagem de linhas. A p
 
 Desde 16/12/2026, as seções "Core Builds" e "Other completed items" da página `/build/<campeão>/` trazem o aviso "Older numbers: unchanged since at least <data>" (30/08/2026 na primeira coleta). O parser guarda essa data em `older_numbers_since` por grupo (`core`, `late`), e ela vai junto com a evidência dos blocos de arsenal desses grupos. É um limite: os números não mudaram desde pelo menos essa data, e a data real é desconhecida. Não são amostra do patch da página. A seção nova "Ways to Build" (seis itens finais, datada) ainda não é usada.
 
+Desde 17/12/2026 algumas páginas não têm mais "Core Builds" (14 de 173 na conferência de 18/12, por exemplo Ashe). Para esses campeões o grupo `core` fica vazio e é listado em `missing_groups`; a cobertura da coleta lista as páginas em `without_core`. Não há núcleo do arammayhem para eles, e nada é preenchido no lugar. Como os blocos de Início, Botas e "Depois do núcleo" do arammayhem só entram no arsenal junto com um núcleo dessa fonte, esses campeões ficam sem nenhum bloco do arammayhem no arsenal (as outras fontes continuam). Se mais de 25% dos campeões ficarem sem a seção, a etapa falha (provável mudança de layout). Os outros títulos continuam obrigatórios.
+
 ## Licença e atribuição
 
 Os datasets oficiais são publicados sob **CC BY 4.0**, com crédito **Data: [arammayhem.com](https://arammayhem.com/data/)** e link para a [licença](https://creativecommons.org/licenses/by/4.0/). O texto da declaração foi salvo em `LICENSE.source.json` e cada snapshot tem `ATTRIBUTION.md`. Os derivados identificam as transformações. Isso não licencia automaticamente imagens, descrições de terceiros ou outros dados já coletados no projeto.

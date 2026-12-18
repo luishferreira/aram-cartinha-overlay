@@ -4,8 +4,9 @@ Source of the expectations: docs/data/arammayhem.md, section "Páginas de build 
 antigos" (since 16/12/2026 the "Core Builds" and "Other completed items" headings of
 /build/<champion>/ may carry "Older numbers: unchanged since at least <date>"; the parser keeps
 that date in `older_numbers_since` per group (`core`, `late`); it is a bound, not a sample of the
-page's patch) plus the task request (note without a date -> error; no note -> {}; missing
-heading -> error; the group is read normally).
+page's patch) plus the task request (note without a date -> error; no note -> {}; the group is
+read normally). Since 17-18/12/2026 (same section): a page without "Core Builds" is not an error
+(`core` empty, listed in `missing_groups`); the other three headings remain mandatory.
 
 The HTML is synthetic, modelled on the public page structure (heading div
 "font-semibold mb-3" followed by a list of rows with /items/ links and Pick Rate / Win Rate).
@@ -133,15 +134,70 @@ class PageWithoutNote(unittest.TestCase):
         self.assertEqual({'starting', 'boots', 'core', 'late'}, set(groups))
 
 
-class MissingHeadingIsAnError(unittest.TestCase):
-    def test_each_missing_heading_raises(self):
-        for label in GROUP_ROWS:
+REQUIRED_HEADINGS = ('Starting Items', 'Boots', 'Other completed items')
+
+
+class MissingRequiredHeadingIsAnError(unittest.TestCase):
+    # Doc (17-18/12/2026): "Os outros títulos continuam obrigatórios." -> só "Core Builds" pode faltar.
+    def test_each_missing_required_heading_raises(self):
+        for label in REQUIRED_HEADINGS:
             with self.subTest(label=label), self.assertRaises(Exception):
                 parse(synthetic_page(omit=(label,)))
 
-    def test_missing_heading_raises_even_with_note_elsewhere(self):
+    def test_missing_required_heading_raises_even_with_note_elsewhere(self):
         with self.assertRaises(Exception):
             parse(synthetic_page({'Core Builds': NOTE}, omit=('Other completed items',)))
+
+    def test_missing_required_heading_raises_even_when_core_also_missing(self):
+        for label in REQUIRED_HEADINGS:
+            with self.subTest(label=label), self.assertRaises(Exception):
+                parse(synthetic_page(omit=('Core Builds', label)))
+
+
+class MissingCoreBuildsIsNotAnError(unittest.TestCase):
+    # Doc: "Para esses campeões o grupo `core` fica vazio e é listado em `missing_groups`".
+    def test_page_without_core_parses(self):
+        parse(synthetic_page(omit=('Core Builds',)))   # não deve levantar
+
+    def test_core_group_is_empty(self):
+        row = parse(synthetic_page(omit=('Core Builds',)))
+        self.assertEqual([], row['groups']['core'])
+
+    def test_core_listed_in_missing_groups(self):
+        row = parse(synthetic_page(omit=('Core Builds',)))
+        self.assertEqual(['core'], row['missing_groups'])
+
+    def test_other_groups_read_as_on_full_page(self):
+        # Os três grupos restantes devem sair idênticos aos da página completa.
+        full = parse(synthetic_page())['groups']
+        without_core = parse(synthetic_page(omit=('Core Builds',)))['groups']
+        for group in ('starting', 'boots', 'late'):
+            with self.subTest(group=group):
+                self.assertEqual(full[group], without_core[group])
+
+    def test_late_options_kept(self):
+        row = parse(synthetic_page(omit=('Core Builds',)))
+        natives = [[i['native_id'] for i in o['items']] for o in row['groups']['late']]
+        self.assertEqual([['rabadons_deathcap'], ['shadowflame']], natives)
+
+    def test_nothing_filled_in_place_of_core(self):
+        # Doc: "nada é preenchido no lugar" -> nenhuma data de "older numbers" inventada para core.
+        row = parse(synthetic_page(omit=('Core Builds',)))
+        self.assertNotIn('core', row['older_numbers_since'])
+
+    def test_late_note_still_read_without_core(self):
+        row = parse(synthetic_page({'Other completed items': NOTE}, omit=('Core Builds',)))
+        self.assertEqual({'late': '2026-08-30'}, row['older_numbers_since'])
+
+
+class FullPageHasNoMissingGroups(unittest.TestCase):
+    # Doc não diz se a chave existe vazia ou é omitida; aceitar as duas formas.
+    def test_full_page_missing_groups_absent_or_empty(self):
+        self.assertEqual([], parse(synthetic_page()).get('missing_groups', []))
+
+    def test_full_page_with_notes_missing_groups_absent_or_empty(self):
+        row = parse(synthetic_page({'Core Builds': NOTE, 'Other completed items': NOTE}))
+        self.assertEqual([], row.get('missing_groups', []))
 
 
 if __name__ == '__main__':

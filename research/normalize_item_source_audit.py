@@ -47,13 +47,19 @@ def walk(value):
             yield from walk(v)
 
 def arammayhem(tree, url, origin, item_map, champion_ids):
-    groups, older = {}, {}
+    groups, older, missing = {}, {}, []
     labels = {'Starting Items': 'starting', 'Boots': 'boots', 'Core Builds': 'core', 'Other completed items': 'late'}
     for label, group in labels.items():
         # Matched on the heading's own text: since 16/12/2026 some headings also hold a note
         # ("Older numbers: unchanged since at least <date>"), kept below as published.
         titles = list(tree.find('div', predicate=lambda n: n.attrs.get('class') == 'font-semibold mb-3'
                                 and own_text(n) == label))
+        if not titles and group == 'core':
+            # Since 17/12/2026 some pages (14 of 173, e.g. Ashe) drop Core Builds: no core from
+            # this source for that champion, recorded, never invented.
+            groups[group] = []
+            missing.append(group)
+            continue
         if len(titles) != 1:
             raise ValueError(f'{url}: expected one group heading for {label}, got {len(titles)}')
         note = next(titles[0].find('p', lambda n: 'data-older-numbers' in n.attrs), None)
@@ -90,7 +96,7 @@ def arammayhem(tree, url, origin, item_map, champion_ids):
     return {'source': 'arammayhem', 'url': url, 'artifact': origin, 'champion_key': key,
             'champion_id': champion_ids.get(key), 'patch': patch.group(1) if patch else None,
             'data_date': date.group(1) if date else None, 'mode_basis': 'source_page_declares_mayhem',
-            'older_numbers_since': older,
+            'older_numbers_since': older, **({'missing_groups': missing} if missing else {}),
             'groups': groups, 'flags': ['sample_count_unknown', 'not_augment_conditioned', 'source_options_bounded',
                                       'not_an_independent_source_from_mcp']}
 

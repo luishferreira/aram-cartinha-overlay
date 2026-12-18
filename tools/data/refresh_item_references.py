@@ -19,6 +19,7 @@ from normalize_item_source_audit import arammayhem, opgg, lemon
 
 
 MAX_WITHOUT_TABLES=.05   # OP.GG champions allowed without an item table before the step fails
+MAX_WITHOUT_CORE=.25     # arammayhem champions allowed without Core Builds before the step fails
 
 
 def collect(root,source):
@@ -93,6 +94,10 @@ def collect(root,source):
                     'patch':row['patch'],'stats_date':row['data_date'],'origin':origin,'url':url})
         if index%20==0:print(f'{source} references: {index}/{len(urls)}',flush=True)
     if len(rows)!=len(urls):raise ValueError('Incomplete reference acquisition')
+    without_core=[r['url'] for r in rows if 'core' in r.get('missing_groups',[])] if source=='arammayhem' else []
+    if len(without_core)>MAX_WITHOUT_CORE*len(urls):
+        raise ValueError(f'arammayhem Core Builds missing for {len(without_core)} of {len(urls)} champions: '
+                         f'{without_core[:8]}')
     if len(without_tables)>MAX_WITHOUT_TABLES*len(urls):
         # Many champions at once means the page changed, not a few champions without data.
         raise ValueError(f'OP.GG item tables missing for {len(without_tables)} of {len(urls)} champions: '
@@ -105,7 +110,8 @@ def collect(root,source):
     write(folder/'normalized'/f'{source}.json',{'schema':'item-source-research-1','metric_unit':'proportion','records':rows})
     report={'source':source,'pages':len(rows),'patches':dict(Counter(r['patch'] for r in rows)),
             'recommendations':len(tiers),'complete':True,
-            **({'without_tables':without_tables} if source=='opgg' else {})}
+            **({'without_tables':without_tables} if source=='opgg' else {}),
+            **({'without_core':without_core} if source=='arammayhem' else {})}
     write(folder/f'{source}-coverage.json',report)
     return report
 
