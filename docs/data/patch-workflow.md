@@ -91,6 +91,10 @@ Após registrar as seis revisões offline, `tools/data/activate_patch_candidate.
 
 ## Publicar e recuperar
 
+**Publicação diária dos dados** (`tools/release/publish_data.py`, release `data-latest`): uma checagem que falha nunca publica, e o pacote anterior fica. Barra pacote não mais novo, campeão perdido, campeão sem arsenal, queda de mais de 5% dos arsenais, de mais de 10% das cartas ou das linhas de uma fonte, e fonte com data mais antiga que a publicada.
+- **Patch novo de uma fonte** (desde 18/12/2026): quando o rótulo de patch da própria fonte avança na mesma numeração (16.23 → 16.24, ou virada de temporada 16 → 17), a queda de linhas dessa fonte é esperada e o check registra `relaxed`. Foi o caso do ARAMKit (35.744 → 27.122 linhas em 16/12). Ainda barra se a fonte ficar com menos de 25% das linhas publicadas.
+- Rótulo desconhecido não relaxa; 16.xx e 26.xx nunca são comparados como sequência. A OP.GG não tem rótulo de patch das estatísticas no manifesto, então nunca relaxa.
+
 Depois das revisões, teste em partida e diagnóstico do pacote: promover explicitamente as gerações aprovadas, commitar o código/configuração, gerar EXE e instalador a partir de uma árvore limpa e publicar a release com os hashes. Conferir que o atualizador detecta a versão. Registrar na release quais fontes, patches e limitações foram usados, sem afirmar que uma estatística desconhecida é atual.
 
 Conservar os ponteiros e manifests da versão anterior para recuperação. Uma falha antes da promoção deixa a base ativa intacta. Se a candidata não passar, corrigir ou descartar a candidata, preservando os arquivos de diagnóstico; não substituir a última versão válida. Se já houve distribuição, a recuperação pode exigir uma nova release com a versão anterior dos dados e uma versão de app maior, porque o atualizador não faz downgrade automático.

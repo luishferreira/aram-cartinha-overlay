@@ -10,6 +10,10 @@ from html_tree import Tree, Node
 def children(node):
     return [c for c in node.children if isinstance(c, Node)]
 
+def own_text(node):
+    """Text directly inside a node, without its child elements."""
+    return ' '.join(' '.join(c for c in node.children if isinstance(c, str)).split())
+
 def clean_text(node):
     if isinstance(node, str):
         return node
@@ -43,12 +47,21 @@ def walk(value):
             yield from walk(v)
 
 def arammayhem(tree, url, origin, item_map, champion_ids):
-    groups = {}
+    groups, older = {}, {}
     labels = {'Starting Items': 'starting', 'Boots': 'boots', 'Core Builds': 'core', 'Other completed items': 'late'}
     for label, group in labels.items():
-        titles = list(tree.find('div', predicate=lambda n: n.attrs.get('class') == 'font-semibold mb-3' and n.text() == label))
+        # Matched on the heading's own text: since 16/12/2026 some headings also hold a note
+        # ("Older numbers: unchanged since at least <date>"), kept below as published.
+        titles = list(tree.find('div', predicate=lambda n: n.attrs.get('class') == 'font-semibold mb-3'
+                                and own_text(n) == label))
         if len(titles) != 1:
             raise ValueError(f'{url}: expected one group heading for {label}, got {len(titles)}')
+        note = next(titles[0].find('p', lambda n: 'data-older-numbers' in n.attrs), None)
+        if note is not None:
+            since = re.search(r'(\d{4}-\d{2}-\d{2})', note.text())
+            if not since:
+                raise ValueError(f'{url}: older-numbers note without a date for {label}')
+            older[group] = since.group(1)
         section = titles[0].parent
         container = next(n for n in children(section) if n is not titles[0])
         options = []
@@ -77,6 +90,7 @@ def arammayhem(tree, url, origin, item_map, champion_ids):
     return {'source': 'arammayhem', 'url': url, 'artifact': origin, 'champion_key': key,
             'champion_id': champion_ids.get(key), 'patch': patch.group(1) if patch else None,
             'data_date': date.group(1) if date else None, 'mode_basis': 'source_page_declares_mayhem',
+            'older_numbers_since': older,
             'groups': groups, 'flags': ['sample_count_unknown', 'not_augment_conditioned', 'source_options_bounded',
                                       'not_an_independent_source_from_mcp']}
 

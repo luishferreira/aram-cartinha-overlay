@@ -216,6 +216,11 @@ class Comparison:
                 common = {'record_id':row['id'],'url':row['url'],'patch':row['patch'],
                           'artifact':context['artifact'], 'classification':row['classification'],
                           'source_record':row['source_record'], 'metrics_scope_changed':False}
+                # The source marks these numbers as unchanged since at least that date (arammayhem,
+                # 16/12/2026): a bound, not the data date, and never a sample of the page's patch.
+                older = (context.get('older_numbers_since') or {}).get('core')
+                if older:
+                    common['older_numbers_since'] = older
                 if source=='lemonnation':
                     # A native block cannot express OR. Split the original flow at each choice.
                     sequence, flow, step = [], [], 0
@@ -262,6 +267,9 @@ class Comparison:
                     ids = [i for o in ranked for i in (o['item_ids'] if source=='opgg' else
                                                      [i['game_item_id'] for i in o['items']])]
                     evidence = {'published_options':ranked}
+                    older = (page.get('older_numbers_since') or {}).get(group)
+                    if older:
+                        evidence['older_numbers_since'] = older
                 # Starting bundles keep component counts; other rows are deduplicated ranked alternatives.
                 if label!='Início':
                     ids = list(dict.fromkeys(ids))

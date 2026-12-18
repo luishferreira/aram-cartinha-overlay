@@ -151,11 +151,18 @@ def gates(candidate, previous, first=False, accept_drop=()):
     return result + item_gates(candidate, previous, old_patch, new_patch, first, accept_drop)
 
 
+def patch_advanced(old, new):
+    """A newer patch in the same numbering: same major and a higher minor, or the next major (a
+    season turn). Any other jump (16.xx -> 26.xx) is not proof of a new patch."""
+    if old is None or new is None:
+        return False
+    return (new[0] == old[0] and new[1] > old[1]) or new[0] == old[0]+1
+
+
 def drop_check(name, ok, detail, source, old_patch, new_patch, accept_drop):
     """A drop of this source is expected when its patch advanced (always recorded), or accepted by a
     manual --accept-drop (recorded only when the check would have failed without it)."""
-    if (old_patch.get(source) is not None and new_patch.get(source) is not None
-            and new_patch[source] > old_patch[source]):
+    if patch_advanced(old_patch.get(source), new_patch.get(source)):
         return check(name, True, {**detail, 'relaxed': 'source patch advanced'})
     if not ok and source in accept_drop:
         return check(name, True, {**detail, 'relaxed': 'drop accepted (--accept-drop)'})

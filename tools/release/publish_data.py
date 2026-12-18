@@ -10,6 +10,9 @@ Checks catch what an automatic daily run must not ship: a pack that is not newer
 champions, a champion without item sets, a large drop in item sets (the ARAMKit
 'filtered' redefinition took 433 paths to 324), card names missing in a locale, a source
 that vanished or lost many rows, and a source older than the one already published.
+A source whose own patch label advanced restarts its samples (ARAMKit 16.23 -> 16.24 took
+35,744 rows to 27,122 on 16/12/2026): its row drop is then expected and recorded as
+`relaxed`, as on the Arena channel. Labels are compared only within the same source.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -43,6 +46,9 @@ KEEP_DAYS = 14
 MAX_SET_DROP = .05
 MAX_SOURCE_ROWS_DROP = .10
 MAX_AUGMENT_DROP = .10
+# A source on a new patch may restart small, never near empty: below this share of the published
+# rows the drop still blocks (a broken collection can still record the new label).
+MIN_ROWS_ON_NEW_PATCH = .25
 
 
 def read_json(path):
@@ -62,10 +68,11 @@ def summary(directory, manifest):
                                      'join snapshots s on o.snapshot_id=s.id group by s.source'))
     finally:
         database.close()
-    freshness = {}
+    freshness, patches = {}, {}
     for source, meta in ((manifest.get('source_metadata') or {}).get('sources') or {}).items():
         dates = [str(d).replace('-', '') for d in meta.get('stats_dates') or []]
         freshness[source] = max(dates) if dates else None
+        patches[source] = newest_patch(meta.get('patches'))
     return {'generation': manifest['generation'], 'version': manifest.get('version'),
             'created_at': pack_created(manifest),
             'champions': sorted(str(c['id']) for c in read_json(directory/'champions.json')['champions']),
@@ -73,7 +80,7 @@ def summary(directory, manifest):
             'sets': sets, 'set_total': sum(sets.values()),
             'augments_ptbr': sorted(r['id'] for r in read_json(directory/'augments-ptbr.json')['data']),
             'augments_enus': sorted(r['id'] for r in read_json(directory/'augments-enus.json')['data']),
-            'source_rows': rows, 'freshness': freshness,
+            'source_rows': rows, 'freshness': freshness, 'patches': patches,
             'excluded': dict((manifest.get('source_metadata') or {}).get('excluded_sources') or {}),
             'stale': dict((manifest.get('source_metadata') or {}).get('stale_sources') or {})}
 
@@ -81,6 +88,21 @@ def summary(directory, manifest):
 def within(lost, total, limit):
     # Exact limits pass (5% of 40 is 2): compared in hundredths, never as a float ratio.
     return lost*100 <= round(limit*100)*total
+
+
+def newest_patch(labels):
+    """Newest `major.minor` label of one source as a tuple; None when unknown."""
+    keys = [tuple(int(p) for p in str(label).split('.')) for label in labels or []
+            if re.fullmatch(r'\d+\.\d+', str(label))]
+    return max(keys) if keys else None
+
+
+def patch_advanced(old, new):
+    """A newer patch in the same numbering: same major and a higher minor, or the next major (a
+    season turn). Any other jump (16.xx -> 26.xx) is not proof of a new patch."""
+    if old is None or new is None:
+        return False
+    return (new[0] == old[0] and new[1] > old[1]) or new[0] == old[0]+1
 
 
 def check(name, ok, detail):
@@ -129,8 +151,13 @@ def gates(candidate, previous, first=False):
             continue
         after = candidate['source_rows'].get(source, 0)
         loss = (before-after)/before if before else 0
-        result.append(check(f'source_rows:{source}', within(before-after, before, MAX_SOURCE_ROWS_DROP),
-                            {'published': before, 'candidate': after, 'drop': round(loss, 4)}))
+        old, new = (previous.get('patches') or {}).get(source), (candidate.get('patches') or {}).get(source)
+        # Unknown stays unknown: only two known labels of the same source show a new patch.
+        moved = (patch_advanced(old, new)
+                 and before*round(MIN_ROWS_ON_NEW_PATCH*100) <= after*100)
+        result.append(check(f'source_rows:{source}', moved or within(before-after, before, MAX_SOURCE_ROWS_DROP),
+                            {'published': before, 'candidate': after, 'drop': round(loss, 4),
+                             **({'relaxed': 'source patch advanced'} if moved else {})}))
     for source, before in sorted(previous['freshness'].items()):
         if source in excluded:
             continue
