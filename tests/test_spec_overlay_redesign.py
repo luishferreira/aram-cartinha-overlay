@@ -68,7 +68,7 @@ def synthetic_linked(item, pick=.15, wr=.548, sample=3922, slot='3', delta=.01):
                         'sample_count': {'value': sample}, 'synergy_delta': {'value': delta}}}
 
 
-def synthetic_card(score=81.3, available=4, tiers=None, rank=(26, 215), observed=(), editorial=(),
+def synthetic_card(score=81.3, available=3, tiers=None, rank=(26, 215), observed=(), editorial=(),
                    linked=(), groups=None, kit_wr=None, kit_pick=None, gg_wr=None):
     tiers = {'AK': 'A', 'BL': 'S', 'OP': 'B', 'AM': 'C'} if tiers is None else tiers
     sources = {key: None for key in ('aramkit', 'blitz', 'opgg', 'arammayhem_champion_tier', 'aramgg')}
@@ -81,7 +81,8 @@ def synthetic_card(score=81.3, available=4, tiers=None, rank=(26, 215), observed
     if gg_wr is not None:
         sources['aramgg'] = synthetic_row(None, win_rate=gg_wr)
     card = {'sources': sources, 'data_run': 'synthetic-run',
-            'keitinha_score': {'value': score, 'available_sources': available if score is not None else 0},
+            'keitinha_score': {'model_version': '1.1.0', 'value': score, 'expected_sources': 3,
+                               'available_sources': available if score is not None else 0},
             'opgg_popularity': {'rank': rank[0], 'published_entries': rank[1]} if rank else None,
             'combo_evidence': {'observed': list(observed), 'editorial': list(editorial)},
             'linked_items': list(linked)}
@@ -331,12 +332,12 @@ class HeaderScoreIsWholeNumberRoundedHalfUp(unittest.TestCase):
         self.assertEqual(self.score_label(0), '0')       # zero observado continua zero
 
     def test_comparison_keeps_one_decimal_and_coverage(self):
-        # Comparar fontes inalterado: "<score com uma casa> · N/4 fontes".
-        card = synthetic_card(score=85.5, available=3)
+        # Comparar fontes: "<score com uma casa> · N/3 fontes" (modelo 1.1.0, três entradas).
+        card = synthetic_card(score=85.5, available=2)
         self.assertEqual(score_text(card), '85,5')
-        self.assertEqual(score_text(card, coverage=True), '85,5 · 3/4 fontes')
-        self.assertEqual(comparison_rows([card])[0][1][0], '85,5 · 3/4 fontes')
-        for available, expected in ((1, '81,3 · 1/4 fontes'), (3, '81,3 · 3/4 fontes'), (4, '81,3 · 4/4 fontes')):
+        self.assertEqual(score_text(card, coverage=True), '85,5 · 2/3 fontes')
+        self.assertEqual(comparison_rows([card])[0][1][0], '85,5 · 2/3 fontes')
+        for available, expected in ((1, '81,3 · 1/3 fontes'), (2, '81,3 · 2/3 fontes'), (3, '81,3 · 3/3 fontes')):
             with self.subTest(available=available):
                 card = synthetic_card(score=81.3, available=available)
                 self.assertEqual(score_text(card, coverage=True), expected)
@@ -345,28 +346,59 @@ class HeaderScoreIsWholeNumberRoundedHalfUp(unittest.TestCase):
 
 class HeaderScoreCaption(unittest.TestCase):
     """Decisão do usuário (12/2026, substitui "Keitinha · 3/4"): com a carta pronta, o rótulo
-    sob o score é sempre "Keitinha"; a cobertura N/4 nunca aparece no cabeçalho e fica só em
-    Comparar fontes, como "· N/4 fontes" ao lado do score com uma casa (ver
+    sob o score é sempre "Keitinha"; a cobertura (x/3 no modelo 1.1.0) nunca aparece no cabeçalho
+    e fica só em Comparar fontes, como "· x/3 fontes" ao lado do score com uma casa (ver
     HeaderScoreIsWholeNumberRoundedHalfUp.test_comparison_keeps_one_decimal_and_coverage)."""
 
     def test_ready_card_caption_is_only_the_name_whatever_the_coverage(self):
-        for available in (4, 3, 1):
+        for available in (3, 2, 1):
             with self.subTest(available=available):
                 self.assertEqual(score_caption(synthetic_card(available=available)), 'Keitinha')
+
+
+def coverage_in_text(text):
+    """True se o texto mostra uma cobertura "x/y" (com ou sem "fontes"). O pick "#26/215" é a
+    posição de popularidade, não cobertura, e é removido antes da busca."""
+    rest = re.sub(r'#\d+/\d+', '', text)
+    return bool(re.search(r'\d+\s*/\s*\d+', rest)) or 'fontes' in rest.lower()
+
+
+class CoverageDetectorIsNotVacuous(unittest.TestCase):
+    """Garante que o detector usado nas checagens do cabeçalho pega a cobertura em qualquer forma."""
+
+    def test_detects_coverage_and_ignores_pick(self):
+        for text in ('81,3 · 3/3 fontes', 'Keitinha · 2/3', '1 / 3', '4/4 fontes', '3 fontes'):
+            with self.subTest(text=text):
+                self.assertTrue(coverage_in_text(text))
+        for text in ('Pick #26/215', 'Keitinha', '86', 'AP ▲11,8'):
+            with self.subTest(text=text):
+                self.assertFalse(coverage_in_text(text))
+
+
+class HeaderTextsCarryNoCoverage(unittest.TestCase):
+    """keitinha-score.md §Runtime: score no cabeçalho "sem a cobertura"; regra nas funções puras."""
+
+    def test_header_score_and_caption_without_coverage(self):
+        for available in (1, 2, 3):
+            card = synthetic_card(score=81.3, available=available)
+            for text in (header_score_text(card), score_caption(card), pick_text(card)):
+                with self.subTest(available=available, text=text):
+                    self.assertFalse(coverage_in_text(text))
 
 
 class HeaderScoreCaptionOnScreen(OverlayCase):
     """Mesma decisão, conferida em todos os textos visíveis do cabeçalho real."""
 
     def test_no_coverage_in_any_header_text(self):
-        # Carta pronta com 1, 3 e 4 fontes e score indefinido (0 fontes): nada de "/4" no cabeçalho.
-        cards = [synthetic_card(available=1), synthetic_card(available=3), synthetic_card(available=4),
+        # Carta pronta com 1, 2 e 3 fontes e score indefinido (0 fontes): nenhuma cobertura
+        # "x/y" nem "fontes" no cabeçalho, qualquer que seja o total de fontes do modelo.
+        cards = [synthetic_card(available=1), synthetic_card(available=2), synthetic_card(available=3),
                  synthetic_card(score=None, tiers={}, rank=None)]
         for card in cards:
             self.frame([card, 'hidden', 'hidden'])
             for text in visible_texts(self.header(0)):
                 with self.subTest(available=card['keitinha_score']['available_sources'], text=text):
-                    self.assertNotIn('/4', text)
+                    self.assertFalse(coverage_in_text(text), text)
 
 
 class UndefinedScoreIsDashNotZero(unittest.TestCase):
@@ -458,13 +490,13 @@ class HeaderOnScreen(OverlayCase):
 
     def test_header_widgets_show_the_header_rules(self):
         groups = synthetic_groups({'AP': {'delta': .118}})
-        ready = synthetic_card(score=85.5, available=3, tiers={'AK': 'A', 'BL': 'S', 'OP': None, 'AM': 'B'},
+        ready = synthetic_card(score=85.5, available=2, tiers={'AK': 'A', 'BL': 'S', 'OP': None, 'AM': 'B'},
                                rank=(26, 215), groups=groups)
         undefined = synthetic_card(score=None, tiers={}, rank=None)
         self.frame([ready, undefined, 'hidden'], group='AP')
         widgets, texts = self.app.headers[0][1], visible_texts(self.header(0))
         self.assertEqual(widgets['score'].cget('text'), '86')              # 85,5 -> 86
-        self.assertEqual(widgets['caption'].cget('text'), 'Keitinha')      # 3/4 fontes fica fora
+        self.assertEqual(widgets['caption'].cget('text'), 'Keitinha')      # "2/3 fontes" fica fora
         self.assertEqual([w.cget('text') for w in widgets['letters']], ['A', 'S', '—', 'B'])
         positions = [texts.index(s) for s in ('AK', 'BL', 'OP', 'AM')]
         self.assertEqual(positions, sorted(positions))
@@ -473,7 +505,7 @@ class HeaderOnScreen(OverlayCase):
         self.assertIn('Pick #26/215', texts)
         self.assertEqual((widgets['group'].cget('text'), widgets['group'].cget('fg').lower()),
                          ('AP ▲11,8', theme.POSITIVE.lower()))               # 0,118 -> 11,8
-        self.assertFalse(any('/4' in t for t in texts))
+        self.assertFalse(any(coverage_in_text(t) for t in texts))
         # Posição 1: indefinido -> "—", siglas presentes, "Pick —", nenhum 0 inventado.
         widgets, texts = self.app.headers[1][1], visible_texts(self.header(1))
         self.assertEqual(widgets['score'].cget('text'), '—')

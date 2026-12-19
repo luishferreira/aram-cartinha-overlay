@@ -110,7 +110,7 @@ class GroupSelectorTests(unittest.TestCase):
 
     def test_header_with_group_indicator_fits(self):
         card = {'sources':{}, 'opgg_popularity':{'rank':215, 'published_entries':300},
-                'keitinha_score':{'value':100, 'available_sources':4}, 'combo_evidence':{},
+                'keitinha_score':{'value':100, 'available_sources':3}, 'combo_evidence':{},
                 'build_groups':{'options':[], 'baselines':{}, 'card':{'Tanque':{'delta':-.1234}}}}
         self.app.render_slot(0, 'Carta', card, None, group='Tanque')
         self.root.update_idletasks()

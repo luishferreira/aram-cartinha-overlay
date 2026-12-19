@@ -60,9 +60,9 @@ class LiveSourceCardTests(unittest.TestCase):
         after=self.reader.read(18,3078,[1077])
         self.assertEqual(before['keitinha_score'],after['keitinha_score'])
         self.assertEqual(before['sources'],after['sources'])
-        self.assertEqual(before['keitinha_score']['model_version'],'1.0.0')
+        self.assertEqual(before['keitinha_score']['model_version'],'1.1.0')
         self.assertTrue(0<=before['keitinha_score']['value']<=100)
-        self.assertEqual(before['keitinha_score']['expected_sources'],4)
+        self.assertEqual(before['keitinha_score']['expected_sources'],3)  # 1.1.0: ARAMKit, Blitz, pop OP.GG
         self.assertIsNone(self.reader.read(None,3078)['keitinha_score']['value'])
         self.assertIsNone(self.reader.read(18,999999)['keitinha_score']['value'])
 

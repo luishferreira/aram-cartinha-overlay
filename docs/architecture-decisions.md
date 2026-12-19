@@ -2,7 +2,7 @@
 
 ## Keitinha Score — 09/11/2026
 
-O usuário autorizou um indicador próprio junto das evidências originais: pesos iguais para tiers ARAMKit, Blitz e Mayhem, mais popularidade OP.GG normalizada em substituição ao tier OP.GG. Ausências redistribuem os pesos. O cálculo é local no worker, com cache, versão explícita e composição nos registros; não altera os dados das fontes nem a aquisição de cartas. A versão inicial não incorpora caminho de itens, cartas adquiridas ou bônus de combos. Fórmula, convenções e limites em [Keitinha Score](data/keitinha-score.md). Esta decisão acrescenta uma síntese identificada; as dimensões originais continuam disponíveis separadamente.
+O usuário autorizou um indicador próprio junto das evidências originais: pesos iguais para tiers ARAMKit, Blitz e Mayhem, mais popularidade OP.GG normalizada em substituição ao tier OP.GG. Ausências redistribuem os pesos. O cálculo é local no worker, com cache, versão explícita e composição nos registros; não altera os dados das fontes nem a aquisição de cartas. A versão inicial não incorpora caminho de itens, cartas adquiridas ou bônus de combos. Fórmula, convenções e limites em [Keitinha Score](data/keitinha-score.md). Esta decisão acrescenta uma síntese identificada; as dimensões originais continuam disponíveis separadamente. O tier Mayhem saiu da nota no modelo 1.1.0 (19/12/2026, ver abaixo).
 
 ## Overlay de debug de 31/10/2026
 
@@ -61,6 +61,10 @@ O arammayhem.com/MCP é uma fonte central de descrições e ideias de interaçã
 Uma carta marcada como retirada não invalida o acervo editorial inteiro, mas restringe o uso de exemplos que dependem dela. Em 30/10/2026, o usuário confirmou que Void Rift realmente não existe mais no modo. Essa confirmação específica está em `data/config/availability-observations.json`; não determina o patch da remoção nem confirma todas as outras entradas marcadas como retiradas.
 
 Essa hierarquia é a orientação para a próxima evolução da apresentação. Os releases anteriores, incluindo o protótipo 0.3.0, preservam a ordem histórica em que foram gerados; não foram reescritos retroativamente.
+
+## Keitinha Score 1.1.0 sem o tier do arammayhem — 19/12/2026
+
+Decisão do usuário: o tier do arammayhem.com por raridade sai da nota. Desde 18/12/2026 a página mostra só as 6 primeiras cartas de cada raridade, quase todas S, então a letra deixou de graduar e só elevava essas seis. A nota passa a ter três entradas de peso igual (tiers ARAMKit e Blitz, popularidade OP.GG); o tier do arammayhem continua visível como evidência. Como o cálculo é do app, vale a partir da versão que trouxer o modelo 1.1.0. Reavaliar se a fonte voltar a publicar tiers graduados.
 
 ## Destaque do maior Keitinha Score
 

@@ -3,10 +3,13 @@ from collections import Counter
 import math
 import re
 
-MODEL_VERSION='1.0.0'
+MODEL_VERSION='1.1.0'
 NAME='Keitinha Score'
 TIER_POINTS={'S':90,'A':70,'B':50,'C':30,'D':10}
-TIER_INPUTS=(('aramkit','aramkit'),('blitz','blitz'),('arammayhem','arammayhem_champion_tier'))
+# Model 1.1.0 (user decision, 19/12/2026): the arammayhem rarity tier left the score. Since 18/12
+# its page lists only the top 6 per rarity, nearly all S, so the letter no longer grades cards and
+# only lifts those six. It stays visible as evidence.
+TIER_INPUTS=(('aramkit','aramkit'),('blitz','blitz'))
 
 
 def tier_points(tier):
@@ -46,7 +49,6 @@ def calculate(sources,popularity=None):
     for source,key in TIER_INPUTS:
         row=sources.get(key)
         if not row or row.get('scope')!='champion':continue
-        if source=='arammayhem' and row.get('context',{}).get('ranking_scope')!='rarity':continue
         tier=row.get('metrics',{}).get('tier',{}).get('value')
         points=tier_points(tier)
         if points is not None:components.append({'source':source,'indicator':'tier','raw_value':tier,'points':points})
@@ -59,7 +61,7 @@ def calculate(sources,popularity=None):
     for component in components:component['weight']=1/n
     value=sum(c['points'] for c in components)/n if n else None
     return {'name':NAME,'model_version':MODEL_VERSION,'value':value,'scale':[0,100],
-            'available_sources':n,'expected_sources':4,'components':components,
+            'available_sources':n,'expected_sources':len(TIER_INPUTS)+1,'components':components,
             'scope':'champion_source_consensus_not_build_or_synergy','is_win_rate':False}
 
 

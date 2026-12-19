@@ -49,7 +49,7 @@ class CompactPresentationTests(unittest.TestCase):
         value=card['keitinha_score']['value']
         self.assertEqual(score_text(card),f'{value:.1f}'.replace('.',','))
         self.assertNotIn('%',score_text(card))
-        self.assertIn('/4 fontes',comparison_rows([card,None,None])[0][1][0])
+        self.assertIn('/3 fontes',comparison_rows([card,None,None])[0][1][0])  # modelo 1.1.0: 3 entradas
         self.assertEqual(score_text(self.reader.read(None,3078)),'—')
         self.assertEqual(score_text({'error':'unavailable'}),'—')
 

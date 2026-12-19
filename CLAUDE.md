@@ -48,7 +48,7 @@ python tools/live/debug_overlay.py
 
 # Testes
 python -m unittest discover -s tests -v
-python -m unittest tests.test_keitinha_score -v
+python -m unittest tests.test_spec_keitinha_score -v
 
 # Dados (somente leitura/verificação)
 python tools/data/pipeline.py status
@@ -75,7 +75,7 @@ Cuidado:
 - Preservar fonte, patch, data, modo, população, escopo, unidade/denominador e hash.
 - **Nunca promediar tiers de fontes diferentes nem somar métricas de escopos distintos.** Indefinido fica indefinido; desconhecido não vira veto.
 - Patches 16.xx e 26.xx não são equivalentes por inferência; ausência num catálogo não prova remoção. Queue 450 (ARAM normal) é excluída. Não atribuir o patch do catálogo OP.GG às estatísticas de cartas OP.GG.
-- Keitinha Score: pesos iguais para tiers ARAMKit, Blitz e Mayhem + popularidade OP.GG normalizada (tier OP.GG excluído para não contar a fonte duas vezes); ausências redistribuem peso; evidência bruta sempre visível. Ver `docs/data/keitinha-score.md`.
+- Keitinha Score (modelo 1.1.0): pesos iguais para tiers ARAMKit e Blitz + popularidade OP.GG normalizada (tier OP.GG excluído para não contar a fonte duas vezes; tier arammayhem fora desde 19/12/2026, só top 6 quase todo S); ausências redistribuem peso; evidência bruta sempre visível. Ver `docs/data/keitinha-score.md`.
 - Conteúdo editorial (arammayhem, LemonNation) é hipótese, não prova causal. Não inventar regras.
 - Runs são imutáveis; não apagar histórico nem ativar candidata durante a preparação.
 - Cobertura deve ser de todos os campeões — Mayhem é aleatório, testes com poucos campeões não validam cobertura.

@@ -1,7 +1,9 @@
-"""Specification tests for the Keitinha Score (model 1.0.0).
+"""Specification tests for the Keitinha Score (model 1.1.0).
 
 Expectations come from docs/data/keitinha-score.md, docs/architecture-decisions.md
-("Keitinha Score — 09/11/2026") and CLAUDE.md ("Convenções de dados"). Every expected
+("Keitinha Score — 09/11/2026" and "Keitinha Score 1.1.0 sem o tier do arammayhem — 19/12/2026")
+and CLAUDE.md ("Convenções de dados"). Model 1.1.0: three equal inputs (ARAMKit tier, Blitz tier,
+OP.GG popularity percentile); the arammayhem rarity tier and the OP.GG tier stay visible only. Every expected
 number is computed by hand in a comment; no value was copied from running the code.
 All rows below are synthetic.
 """
@@ -125,14 +127,14 @@ class PopularityPercentileTest(unittest.TestCase):
 
 
 class EqualWeightsTest(unittest.TestCase):
-    """doc §Uma contribuição por fonte / §Média: 25% cada com 4 fontes; média simples das presentes."""
+    """doc §Uma contribuição por fonte / §Média: 1/3 cada com 3 fontes; média simples das presentes."""
 
-    def test_four_sources_have_equal_weight(self):
+    def test_three_sources_have_equal_weight(self):
         pop = synthetic_popularity(32, 195)
-        score = calculate(synthetic_sources("A", "S", mayhem="B"), pop)
-        # (70 + 90 + 50 + 84.020618) / 4 = 294.020618/4 = 73.505155
-        self.assertAlmostEqual(score["value"], (70+90+50+16300/194)/4, places=9)
-        self.assertEqual(score["available_sources"], 4)
+        score = calculate(synthetic_sources("A", "S"), pop)
+        # (70 + 90 + 84.020618) / 3 = 244.020618/3 = 81.340206
+        self.assertAlmostEqual(score["value"], (70+90+16300/194)/3, places=9)
+        self.assertEqual(score["available_sources"], 3)
 
     def test_doc_example_tristana(self):
         # ARAMKit A=70, Blitz S=90, OP.GG #32/195=84.020618, sem tier Mayhem -> 244.020618/3 = 81.340206
@@ -148,11 +150,18 @@ class EqualWeightsTest(unittest.TestCase):
         self.assertAlmostEqual(second, 80)
 
     def test_components_record_equal_weights(self):
+        # 3 entradas válidas (Mayhem C presente, mas fora da nota) -> 1/3 cada
         score = calculate(synthetic_sources("A", "S", mayhem="C"), synthetic_popularity(1, 3))
         weights = [c["weight"] for c in score["components"]]
-        self.assertEqual(len(weights), 4)
+        self.assertEqual(len(weights), 3)
         for weight in weights:
-            self.assertAlmostEqual(weight, 0.25)
+            self.assertAlmostEqual(weight, 1/3)
+
+    def test_model_version_and_expected_sources(self):
+        # doc título "modelo 1.1.0"; tabela com 3 entradas
+        score = calculate(synthetic_sources("A", "S"), synthetic_popularity(32, 195))
+        self.assertEqual(score["model_version"], "1.1.0")
+        self.assertEqual(score["expected_sources"], 3)
 
 
 class OpggTierExcludedTest(unittest.TestCase):
@@ -190,8 +199,8 @@ class AbsenceRedistributesWeightTest(unittest.TestCase):
     """doc §Média e cobertura: ausência não é zero; pesos passam a 1/N; sem entradas -> —."""
 
     def test_absent_source_redistributes_weight(self):
-        # Só ARAMKit C=30 e Mayhem A=70 -> 1/2 cada -> 50
-        score = calculate(synthetic_sources("C", mayhem="A"))
+        # Só ARAMKit C=30 e Blitz A=70 (popularidade ausente) -> 1/2 cada -> 50
+        score = calculate(synthetic_sources("C", "A"))
         self.assertAlmostEqual(score["value"], 50)
         self.assertEqual(score["available_sources"], 2)
         for component in score["components"]:
@@ -274,9 +283,9 @@ class ScopeIsolationTest(unittest.TestCase):
         self.assertEqual({c["source"] for c in score["components"]}, {"aramkit", "blitz"})
 
     def test_components_follow_the_doc_source_order(self):
-        # Ordem da tabela da doc: ARAMKit, Blitz, arammayhem, OP.GG
+        # Ordem da tabela da doc (1.1.0): ARAMKit, Blitz, OP.GG
         score = calculate(synthetic_sources("A", "S", mayhem="B"), synthetic_popularity(1, 2))
-        self.assertEqual([c["source"] for c in score["components"]], ["aramkit", "blitz", "arammayhem", "opgg"])
+        self.assertEqual([c["source"] for c in score["components"]], ["aramkit", "blitz", "opgg"])
 
     def test_inputs_are_not_mutated(self):
         sources = synthetic_sources("A", "S", opgg="B", mayhem="C")
@@ -289,7 +298,48 @@ class ScopeIsolationTest(unittest.TestCase):
         score = calculate(synthetic_sources("A", "S", opgg="A", mayhem="B"), synthetic_popularity(1, 2))
         sources = [c["source"] for c in score["components"]]
         self.assertEqual(len(sources), len(set(sources)))
-        self.assertEqual(len(sources), 4)
+        self.assertEqual(len(sources), 3)
+
+
+class MayhemTierExcludedTest(unittest.TestCase):
+    """Modelo 1.1.0 (doc §Uma contribuição por fonte; architecture-decisions 19/12/2026): o tier do
+    arammayhem por raridade sai da nota, mas continua visível como evidência."""
+
+    def test_valid_rarity_tier_does_not_change_value(self):
+        # ARAMKit A=70, Blitz S=90, pop #32/195=84.020618 -> 81.340206 com ou sem Mayhem D (=10)
+        pop = synthetic_popularity(32, 195)
+        without = calculate(synthetic_sources("A", "S"), pop)
+        for letter in ("S+", "D"):
+            with self.subTest(mayhem=letter):
+                with_tier = calculate(synthetic_sources("A", "S", mayhem=letter), pop)
+                self.assertAlmostEqual(with_tier["value"], without["value"], places=9)
+                self.assertAlmostEqual(with_tier["value"], (70+90+16300/194)/3, places=9)
+                self.assertEqual(with_tier["available_sources"], 3)
+
+    def test_rarity_tier_is_not_a_component(self):
+        score = calculate(synthetic_sources("A", "S", mayhem="S"), synthetic_popularity(1, 2))
+        self.assertNotIn("arammayhem", {c["source"] for c in score["components"]})
+
+    def test_rarity_tier_alone_is_undefined(self):
+        # Só Mayhem S -> nenhuma entrada da nota -> indefinido, não 90
+        score = calculate(synthetic_sources(mayhem="S"))
+        self.assertIsNone(score["value"])
+        self.assertEqual(score["available_sources"], 0)
+
+    def test_rarity_tier_does_not_count_in_coverage(self):
+        # ARAMKit A + Mayhem S, sem Blitz e sem pop -> 1/3, valor 70 (não (70+90)/2=80)
+        score = calculate(synthetic_sources("A", mayhem="S"))
+        self.assertAlmostEqual(score["value"], 70)
+        self.assertEqual(score["available_sources"], 1)
+
+    def test_rarity_tier_stays_visible_as_evidence(self):
+        # doc: "O tier continua visível como evidência"; compacto preserva os quatro tiers
+        sources = synthetic_sources("A", "S", opgg="B", mayhem="C")
+        card = {"sources": sources, "keitinha_score": calculate(sources, synthetic_popularity(32, 195))}
+        self.assertEqual(tiers(card), ("A", "S", "B", "C"))
+        rows = dict(comparison_rows([card]))
+        tier_am = next(values for label, values in rows.items() if label.startswith("Tier · ARAM Mayhem"))
+        self.assertEqual(tier_am, ["C"])
 
 
 class RawEvidenceAuditTest(unittest.TestCase):
@@ -325,7 +375,7 @@ class RawEvidenceAuditTest(unittest.TestCase):
 
 
 class CompactScoreTextTest(unittest.TestCase):
-    """CLAUDE.md/doc: vírgula decimal ("81,3"), "—" quando indefinido, cobertura "3/4 fontes"."""
+    """CLAUDE.md/doc: vírgula decimal ("81,3"), "—" quando indefinido, cobertura "x/3 fontes"."""
 
     def card(self, sources, popularity=None):
         return {"sources": sources, "keitinha_score": calculate(sources, popularity)}
@@ -351,7 +401,19 @@ class CompactScoreTextTest(unittest.TestCase):
         card = self.card(synthetic_sources("A", "S"), synthetic_popularity(32, 195))
         text = score_text(card, coverage=True)
         self.assertTrue(text.startswith("81,3"))
-        self.assertIn("3/4 fontes", text)
+        self.assertIn("3/3 fontes", text)
+
+    def test_partial_coverage_doc_example_two_of_three(self):
+        # doc §Média e cobertura: "2/3 fontes". ARAMKit A=70 + pop #32/195 -> (70+84.020618)/2 = 77.01 -> "77,0"
+        card = self.card(synthetic_sources("A"), synthetic_popularity(32, 195))
+        text = score_text(card, coverage=True)
+        self.assertTrue(text.startswith("77,0"))
+        self.assertIn("2/3 fontes", text)
+
+    def test_mayhem_tier_does_not_raise_coverage(self):
+        # Mayhem S presente não vira 4ª fonte nem conta na cobertura: ARAMKit+Blitz+pop -> 3/3
+        card = self.card(synthetic_sources("A", "S", mayhem="S"), synthetic_popularity(32, 195))
+        self.assertIn("3/3 fontes", score_text(card, coverage=True))
 
     def test_comparison_keeps_score_and_original_tiers(self):
         card = self.card(synthetic_sources("A", "S", opgg="B"), synthetic_popularity(32, 195))
@@ -359,7 +421,7 @@ class CompactScoreTextTest(unittest.TestCase):
         rows = dict(comparison_rows([card]))
         score_row = next(values for label, values in rows.items() if "Keitinha" in label)
         self.assertIn("81,3", score_row[0])
-        self.assertIn("3/4 fontes", score_row[0])
+        self.assertIn("3/3 fontes", score_row[0])
         # Chaves únicas "Grupo · Fonte" (contrato do redesenho do overlay).
         self.assertEqual(rows["Tier · ARAMKit"], ["A"])
         self.assertEqual(rows["Tier · Blitz"], ["S"])

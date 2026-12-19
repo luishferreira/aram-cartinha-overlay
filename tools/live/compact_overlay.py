@@ -79,7 +79,7 @@ def score_text(card, coverage=False):
         return "—"
     text = f"{value:.1f}".replace(".", ",")
     if coverage:
-        text += f' · {score["available_sources"]}/4 fontes'
+        text += f' · {score["available_sources"]}/{score.get("expected_sources", 3)} fontes'
     return text
 
 
