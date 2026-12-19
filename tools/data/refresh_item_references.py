@@ -19,6 +19,7 @@ from normalize_item_source_audit import arammayhem, opgg, lemon
 
 
 MAX_WITHOUT_TABLES=.05   # OP.GG champions allowed without an item table before the step fails
+MAX_UNRESOLVED=.02       # arammayhem recommendations allowed without a game identity
 MAX_WITHOUT_CORE=.25     # arammayhem champions allowed without Core Builds before the step fails
 
 
@@ -73,7 +74,9 @@ def collect(root,source):
             for anchor in tree.find('a',lambda n:n.attrs.get('href','').startswith('/augments/')):
                 rarity=next(anchor.find('span',lambda n:n.attrs.get('data-recommendation-rank')=='rarity'),None)
                 overall=next(anchor.find('span',lambda n:n.attrs.get('data-recommendation-rank')=='overall'),None)
-                if not rarity or not overall:continue
+                # Since 18/12/2026 the page publishes only the rank inside the rarity; the overall
+                # rank (never used by the runtime) stays unknown when absent.
+                if not rarity:continue
                 title=next(anchor.find('div',lambda n:'title' in n.attrs),None)
                 if title is None:raise ValueError('Recommendation name missing: '+url)
                 name=title.attrs['title'];ids=names[clean(name)]
@@ -82,15 +85,18 @@ def collect(root,source):
                     native=anchor.attrs['href'].rstrip('/').rsplit('/',1)[-1]
                     resolved=identities.augment(native_by_slug.get(native,native),name)
                     if resolved.startswith('augment:game:'):ids={int(resolved.rsplit(':',1)[1])}
-                if len(ids)!=1:
-                    unmatched.append({'url':url,'name':name});continue
+                if len(ids)>1:
+                    # Several game identities for one name means a broken catalog: always an error.
+                    raise ValueError(f'Ambiguous recommendation identity {name!r}: {url}')
+                if not ids:
+                    unmatched.append({'url':url,'name':name,'reason':'no_identity'});continue
                 rm=re.fullmatch(r'([SABCDE][+-]?) · #(\d+)',rarity.text())
-                om=re.fullmatch(r'Overall ([SABCDE][+-]?) · #(\d+)',overall.text())
-                if not rm or not om:raise ValueError('Recommendation schema changed: '+url)
+                om=re.fullmatch(r'Overall ([SABCDE][+-]?) · #(\d+)',overall.text()) if overall else None
+                if not rm or (overall and not om):raise ValueError('Recommendation schema changed: '+url)
                 pick=re.search(r'Appearance rate: ([\d.]+)%',anchor.text())
                 tiers.append({'source':source,'champion_id':row['champion_id'],'augment_id':next(iter(ids)),
-                    'name':name,'tier_raw':rm[1],'rank':int(rm[2]),'overall_tier_raw':om[1],
-                    'overall_rank':int(om[2]),'pick_rate':float(pick[1])/100 if pick else None,
+                    'name':name,'tier_raw':rm[1],'rank':int(rm[2]),'overall_tier_raw':om[1] if om else None,
+                    'overall_rank':int(om[2]) if om else None,'pick_rate':float(pick[1])/100 if pick else None,
                     'patch':row['patch'],'stats_date':row['data_date'],'origin':origin,'url':url})
         if index%20==0:print(f'{source} references: {index}/{len(urls)}',flush=True)
     if len(rows)!=len(urls):raise ValueError('Incomplete reference acquisition')
@@ -104,14 +110,18 @@ def collect(root,source):
                          f'{without_tables[:8]}')
     if source=='arammayhem':
         write(folder/'unresolved-recommendations.json',unmatched)
-        if unmatched:raise ValueError(f'Unresolved recommendation identities: {unmatched[:8]}')
+        # A card only this source lists (Double Defense on 18/12/2026: absent from the OP.GG,
+        # ARAMKit and Blitz catalogs) has no game identity: left out and recorded, never matched
+        # by approximation. Many at once means the identity mapping broke.
+        if len(unmatched)>MAX_UNRESOLVED*(len(tiers)+len(unmatched)):
+            raise ValueError(f'Unresolved recommendation identities: {unmatched[:8]}')
         if {r['champion_id'] for r in tiers}!=set(champions.values()):raise ValueError('Incomplete rarity tiers')
         write(root/'research/external-pages-normalized.json',tiers)
     write(folder/'normalized'/f'{source}.json',{'schema':'item-source-research-1','metric_unit':'proportion','records':rows})
     report={'source':source,'pages':len(rows),'patches':dict(Counter(r['patch'] for r in rows)),
             'recommendations':len(tiers),'complete':True,
             **({'without_tables':without_tables} if source=='opgg' else {}),
-            **({'without_core':without_core} if source=='arammayhem' else {})}
+            **({'without_core':without_core,'unresolved_recommendations':len(unmatched)} if source=='arammayhem' else {})}
     write(folder/f'{source}-coverage.json',report)
     return report
 
